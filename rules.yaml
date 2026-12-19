@@ -1,0 +1,86 @@
+# File-type classification rules (v1).
+# Order matters: categories are checked top-to-bottom, MIME type first,
+# then extension. First match wins.
+#
+# Future (v2): topic rules will be added here, e.g.
+#   topics:
+#     Finance:   { filename_keywords: [invoice, tax, receipt, budget] }
+#     Work:      { filename_keywords: [project, meeting, client] }
+# and classify.py will check topics before/alongside type rules.
+# Nothing in v1 needs to change to support that.
+
+categories:
+  - name: Google_Docs
+    mime_types:
+      - application/vnd.google-apps.document
+    extensions: []
+
+  - name: Google_Sheets
+    mime_types:
+      - application/vnd.google-apps.spreadsheet
+    extensions: []
+
+  - name: Google_Slides
+    mime_types:
+      - application/vnd.google-apps.presentation
+    extensions: []
+
+  - name: 01_Photos_Images
+    mime_prefixes: [image/]
+    extensions: [.jpg, .jpeg, .png, .gif, .webp, .heic, .heif, .bmp, .tif, .tiff, .svg, .raw, .cr2, .nef]
+
+  - name: 02_Videos
+    mime_prefixes: [video/]
+    extensions: [.mp4, .mov, .mkv, .avi, .webm, .wmv, .flv, .m4v]
+
+  - name: 03_Audio_Music
+    mime_prefixes: [audio/]
+    extensions: [.mp3, .wav, .flac, .ogg, .m4a, .aac, .aif, .aiff]
+
+  - name: 08_Code_Data
+    mime_prefixes: [text/x-, application/json, application/xml, text/yaml, application/yaml]
+    extensions: [.py, .js, .ts, .tsx, .jsx, .java, .c, .cpp, .h, .cs, .go, .rs, .rb, .php, .sh, .json, .xml, .yaml, .yml, .toml, .ini, .css, .html, .htm]
+
+  - name: 05_Spreadsheets
+    mime_types:
+      - application/vnd.ms-excel
+      - application/vnd.openxmlformats-officedocument.spreadsheetml.sheet
+      - application/vnd.oasis.opendocument.spreadsheet
+      - text/csv
+    extensions: [.xls, .xlsx, .csv, .ods]
+
+  - name: 06_Presentations
+    mime_types:
+      - application/vnd.ms-powerpoint
+      - application/vnd.openxmlformats-officedocument.presentationml.presentation
+      - application/vnd.oasis.opendocument.presentation
+    extensions: [.ppt, .pptx, .odp, .key]
+
+  - name: 04_Documents_PDFs
+    mime_prefixes: [text/]
+    mime_types:
+      - application/pdf
+      - application/msword
+      - application/vnd.openxmlformats-officedocument.wordprocessingml.document
+      - application/rtf
+      - application/epub+zip
+    extensions: [.pdf, .doc, .docx, .txt, .rtf, .odt, .epub, .md, .pages]
+
+  - name: 07_Archives
+    mime_types:
+      - application/zip
+      - application/x-zip-compressed
+      - application/x-rar-compressed
+      - application/x-7z-compressed
+      - application/gzip
+      - application/x-tar
+      - application/x-iso9660-image
+    extensions: [.zip, .rar, .7z, .tar, .gz, .bz2, .xz, .iso, .tgz]
+
+  - name: 09_Installers
+    extensions: [.exe, .msi, .dmg, .pkg, .deb, .rpm, .apk, .appimage]
+
+  - name: 10_Other_Unsorted
+    mime_prefixes: []
+    mime_types: []
+    extensions: []

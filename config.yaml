@@ -1,0 +1,14 @@
+# Drive Organizer configuration
+credentials_path: credentials.json
+token_path: token.json
+rules_path: rules.yaml
+output_dir: reports
+page_size: 1000
+
+# v1 scope: My Drive only. Shared drives / shared-with-me are flagged in
+# reports, never moved. Flip later only with a plan for them.
+include_shared_drives: false
+
+# Folder names (exact, case-insensitive) excluded from merge analysis.
+# Add folders here that are already perfect and should be left alone.
+exclude_folder_names: []

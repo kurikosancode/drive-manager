@@ -1,0 +1,15 @@
+# Secrets — never commit
+credentials.json
+token.json
+*.credentials.json
+
+# Generated output
+reports/
+logs/
+__pycache__/
+*.pyc
+.venv/
+venv/
+
+# Local inventory cache (contains your file names/paths)
+inventory_cache.json

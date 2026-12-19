@@ -1,0 +1,79 @@
+# Topic organizing rules (v2). Applied to TOP-LEVEL folder names only -
+# files inside a folder keep their topic (folders are moved whole).
+# Order matters: explicit overrides first, then topics top-to-bottom.
+# Keyword syntax: plain = substring match (case-insensitive);
+#                 "=name" = exact folder-name match.
+
+overrides:
+  introduction: Ringo_Projects
+  sdasd: Ringo_Projects
+  leetcode progress: Coding_Projects
+  mr. frick: Coding_Projects
+  backup: Coding_Projects
+  mcs: School
+  studybot logo: School
+  studybot program: School
+  studybot competition: School
+  studybot_website: School
+  mealTipid: Personal
+  perdev: School
+  personal dev: School
+  coding problems: Coding_Projects
+  coding problem: Coding_Projects
+  mania: Media_Assets
+
+topics:
+  Ringo_Projects:
+    - ringo
+    - nihongo
+  Coding_Projects:
+    - code
+    - project
+    - leetcode
+    - finderbot
+    - colab
+  Personal:
+    - scrapbook
+    - portrait
+    - memory
+    - picture
+    - 2x2
+    - e signature
+    - 2025 progress
+    - personal stuff
+    - arnoco
+  Media_Assets:
+    - video
+    - vid
+    - edits
+    - tutorial
+    - advocacy
+    - skins
+    - anime
+    - =art
+    - art modify
+    - replays
+    - lower cortisol
+    - tiktok
+    - =type
+    - audio
+    - film
+    - lyrics
+  School:
+    - science
+    - =fil
+    - =pe
+    - pe activity
+    - nstp
+    - oral com
+    - mmw
+    - print
+    - work immersion
+    - research
+    - css
+    - requirements
+    - graph
+    - tle
+  Downloads_Archives:
+    - apk
+    - download
