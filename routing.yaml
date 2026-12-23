@@ -1,0 +1,143 @@
+rules:
+- name: videos_to_largest_free
+  target_account: largest_free
+  target_folder: 02_Videos
+  action: copy
+  categories:
+  - 02_Videos
+# Ringo uploads: one Drive folder per Ringo category under Ringo/<Category>/.
+# target_account is the default; the Ringo GUI can force a specific account
+# for a whole run (folders stay the same). No per-folder overrides.
+- name: ringo_anime
+  target_account: main
+  target_folder: Ringo/Anime
+  action: copy
+  ringo_categories:
+  - Anime
+- name: ringo_duolingo
+  target_account: main
+  target_folder: Ringo/Duolingo
+  action: copy
+  ringo_categories:
+  - Duolingo
+- name: ringo_games
+  target_account: main
+  target_folder: Ringo/Games
+  action: copy
+  ringo_categories:
+  - Games
+- name: ringo_films
+  target_account: main
+  target_folder: Ringo/Films
+  action: copy
+  ringo_categories:
+  - Films
+- name: ringo_memes
+  target_account: main
+  target_folder: Ringo/Memes
+  action: copy
+  ringo_categories:
+  - Memes
+- name: ringo_youtube
+  target_account: main
+  target_folder: Ringo/YouTube
+  action: copy
+  ringo_categories:
+  - YouTube
+- name: ringo_facebook
+  target_account: main
+  target_folder: Ringo/Facebook
+  action: copy
+  ringo_categories:
+  - Facebook
+- name: ringo_tiktok
+  target_account: main
+  target_folder: Ringo/TikTok
+  action: copy
+  ringo_categories:
+  - TikTok
+- name: ringo_school_code
+  target_account: main
+  target_folder: Ringo/School and Code
+  action: copy
+  ringo_categories:
+  - School and Code
+- name: ringo_others
+  target_account: main
+  target_folder: Ringo/Others
+  action: copy
+  ringo_categories:
+  - Others
+- name: ringo_review
+  target_account: main
+  target_folder: Ringo/_Review
+  action: copy
+  ringo_categories:
+  - _Review
+- name: ringo_video_diary
+  target_account: main
+  target_folder: Ringo/Video Diary
+  action: copy
+  ringo_categories:
+  - Video Diary
+# Non-image/video phone files sorted by type in Ringo (classify_files.py),
+# kept grouped under Ringo/Files_by_Type/<Type>/.
+- name: ringo_type_audio
+  target_account: main
+  target_folder: Ringo/Files_by_Type/03_Audio_Music
+  action: copy
+  ringo_categories:
+  - 03_Audio_Music
+- name: ringo_type_code
+  target_account: main
+  target_folder: Ringo/Files_by_Type/08_Code_Data
+  action: copy
+  ringo_categories:
+  - 08_Code_Data
+- name: ringo_type_sheets
+  target_account: main
+  target_folder: Ringo/Files_by_Type/05_Spreadsheets
+  action: copy
+  ringo_categories:
+  - 05_Spreadsheets
+- name: ringo_type_slides
+  target_account: main
+  target_folder: Ringo/Files_by_Type/06_Presentations
+  action: copy
+  ringo_categories:
+  - 06_Presentations
+- name: ringo_type_documents
+  target_account: main
+  target_folder: Ringo/Files_by_Type/04_Documents_PDFs
+  action: copy
+  ringo_categories:
+  - 04_Documents_PDFs
+- name: ringo_type_archives
+  target_account: main
+  target_folder: Ringo/Files_by_Type/07_Archives
+  action: copy
+  ringo_categories:
+  - 07_Archives
+- name: ringo_type_installers
+  target_account: main
+  target_folder: Ringo/Files_by_Type/09_Installers
+  action: copy
+  ringo_categories:
+  - 09_Installers
+- name: ringo_type_other
+  target_account: main
+  target_folder: Ringo/Files_by_Type/10_Other_Unsorted
+  action: copy
+  ringo_categories:
+  - 10_Other_Unsorted
+overrides: []
+# Shared upload-option defaults (both GUIs + bridge CLI; CLI flags win).
+upload_options:
+  disabled_categories: []
+  skip_extensions: []
+  skip_category_extensions: {}
+  by_year: false
+  by_month: false
+  storage_limit_pct: 90
+  account_limits_pct: {}
+  max_run_gb: null

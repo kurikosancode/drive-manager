@@ -62,9 +62,22 @@ def needs_new_flow(requested, granted, valid):
     return (not valid) or not set(requested).issubset(granted)
 
 
-def get_service(scopes=None, credentials_path="credentials.json", token_path="token.json"):
-    """Return an authorized Drive v3 service object."""
+def get_service(scopes=None, credentials_path="credentials.json", token_path="token.json",
+                account=None, accounts_path="accounts.yaml", config_path="config.yaml"):
+    """Return an authorized Drive v3 service object.
+
+    With account=..., credentials/token paths come from the account
+    registry (accounts.yaml); explicit paths still win otherwise.
+    """
     scopes = list(scopes or [READONLY_SCOPE])
+    if account:
+        from .accounts import get_account, load_registry
+
+        entry = get_account(
+            account, load_registry(accounts_path=accounts_path, config_path=config_path)
+        )
+        credentials_path = entry["credentials_path"]
+        token_path = entry["token_path"]
 
     if not os.path.exists(credentials_path) and not os.path.exists(token_path):
         raise MissingCredentialsError(SETUP_INSTRUCTIONS)
@@ -102,3 +115,12 @@ def get_service(scopes=None, credentials_path="credentials.json", token_path="to
             f.write(creds.to_json())
 
     return build("drive", "v3", credentials=creds, cache_discovery=False)
+
+
+def get_service_for_account(account, scopes=None, accounts_path="accounts.yaml",
+                            config_path="config.yaml"):
+    """Authorized Drive service for a named account in the registry."""
+    return get_service(
+        scopes=scopes, account=account,
+        accounts_path=accounts_path, config_path=config_path,
+    )

@@ -232,7 +232,7 @@ def write_plan(rows, groups, output_dir, when=None):
         "1. Open the CSV. `trash_proposed` rows are proposed; `keep`/`review` rows are not.",
         "2. To keep a folder, delete its row or set action=skip. To swap keeper, edit rows accordingly.",
         "3. When ready, Phase 3 executes trash rows via:",
-        "   `python -m src.apply --plan reports\\duplicate_projects_plan_<date>.csv --execute --confirm`",
+        "   `python3 -m src.apply --plan reports/duplicate_projects_plan_<date>.csv --execute --confirm`",
         "   (live re-verification + undo log included, Trash recoverable 30 days).",
         "",
     ]

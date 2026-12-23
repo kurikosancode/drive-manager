@@ -71,7 +71,7 @@ def write_plan(rows, groups, output_dir, when=None):
         "1. Open the CSV. Each row is a non-keeper copy; keeper_path is kept.",
         "2. Delete rows to keep those copies.",
         "3. Execute:",
-        f"   `python -m src.apply --plan reports\\exact_duplicates_plan_{when}.csv --execute --confirm`",
+        f"   `python3 -m src.apply --plan reports/exact_duplicates_plan_{when}.csv --execute --confirm`",
         "4. Undo: `python -m src.undo --log <apply log> --execute --confirm` (Trash, 30 days).",
         "",
         "Full row list is in the CSV.",

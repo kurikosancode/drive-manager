@@ -156,11 +156,13 @@ def fetch_about(service):
     return email, about.get("storageQuota")
 
 
-def analyze(files, categories, current_user_email=None, quota=None):
+def analyze(files, categories, current_user_email=None, quota=None, account_id=None):
     """Pure analysis over a file list — used by live runs and tests alike.
 
     Shared-with-you files (owned by others) are flagged is_owned=False:
     excluded from headline owned totals and from all future plans.
+    Rows are stamped with account_id (explicit arg, else any account_id
+    already on the cached files, else "main").
     """
     user_email = current_user_email
     email_inferred = False
@@ -184,6 +186,7 @@ def analyze(files, categories, current_user_email=None, quota=None):
         owner = _owner_email(f)
         row["owner_email"] = owner
         row["is_owned"] = (owner == user_email) if (user_email and owner) else True
+        row["account_id"] = account_id or f.get("account_id") or "main"
         enriched.append(row)
 
     plain_files = [r for r in enriched if r["category"] != "Folder"]
@@ -212,6 +215,8 @@ def analyze(files, categories, current_user_email=None, quota=None):
         "total_size": sum(r["size_int"] for r in plain_files),
         "current_user_email": user_email,
         "user_email_inferred": email_inferred,
+        "account_id": account_id
+        or next((f.get("account_id") for f in files if f.get("account_id")), "main"),
         "quota": quota,
         "owned_files": len(owned_files_list),
         "owned_size": sum(r["size_int"] for r in owned_files_list),
@@ -366,7 +371,7 @@ def write_reports(analysis, output_dir, when=None):
         inv_csv,
         ["id", "name", "path", "top_level", "category", "mimeType", "size_int",
          "md5Checksum", "createdTime", "modifiedTime", "is_root_loose", "shared", "parents",
-         "owner_email", "is_owned"],
+         "owner_email", "is_owned", "account_id"],
         analysis["enriched_files"],
     )
 
@@ -404,6 +409,7 @@ def write_reports(analysis, output_dir, when=None):
 
 def _load_config(path):
     cfg = {"credentials_path": "credentials.json", "token_path": "token.json",
+           "accounts_path": "accounts.yaml",
            "rules_path": "rules.yaml", "output_dir": "reports", "page_size": 1000,
            "exclude_folder_names": []}
     if path and os.path.exists(path):
@@ -421,13 +427,38 @@ def main(argv=None):
     parser.add_argument("--input-json", help="Offline mode: re-report from a cached inventory JSON")
     parser.add_argument("--limit", type=int, help="Only fetch the first N entries (smoke test)")
     parser.add_argument("--output-dir", help="Override output directory")
+    parser.add_argument("--account", help="Account from accounts.yaml (default: main; "
+                    "explicit account writes to <output_dir>/<account>/)")
+    parser.add_argument("--accounts", help="Account registry path (default: config accounts_path)")
     args = parser.parse_args(argv)
 
     cfg = _load_config(args.config)
-    output_dir = args.output_dir or cfg["output_dir"]
+    account_name = args.account or "main"
+    if args.account or os.path.exists(args.accounts or cfg.get("accounts_path") or ""):
+        from .accounts import UnknownAccountError, get_account, load_registry
+
+        try:
+            entry = get_account(
+                account_name,
+                load_registry(
+                    accounts_path=args.accounts or cfg.get("accounts_path") or "accounts.yaml",
+                    config_path=args.config,
+                ),
+            )
+        except UnknownAccountError as exc:
+            print(str(exc), file=sys.stderr)
+            return 2
+        cfg["credentials_path"] = entry["credentials_path"]
+        cfg["token_path"] = entry["token_path"]
+    if args.output_dir:
+        output_dir = args.output_dir
+    elif args.account:
+        output_dir = os.path.join(cfg["output_dir"], account_name)
+    else:
+        output_dir = cfg["output_dir"]
     categories = load_rules(cfg["rules_path"])
 
-    print("Phase 1 - READ-ONLY audit. No writes will be made to Drive.\n")
+    print(f"Phase 1 - READ-ONLY audit (account: {account_name}). No writes will be made to Drive.\n")
 
     current_user_email = None
     quota = None
@@ -455,7 +486,8 @@ def main(argv=None):
     if exclude:
         files = [f for f in files if (f.get("name") or "").lower() not in exclude]
 
-    analysis = analyze(files, categories, current_user_email=current_user_email, quota=quota)
+    analysis = analyze(files, categories, current_user_email=current_user_email,
+                       quota=quota, account_id=account_name)
     md_path = write_reports(analysis, output_dir)
 
     print(f"Files owned by you: {analysis['owned_files']}  "

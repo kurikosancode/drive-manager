@@ -278,9 +278,14 @@ def _latest_plan(output_dir):
 def main(argv=None):
     parser = argparse.ArgumentParser(description="Apply venv purge plan (Phase 3). Dry-run by default.")
     parser.add_argument("--plan", help="Plan CSV (default: latest in reports/)")
-    parser.add_argument("--output-dir", default="reports")
-    parser.add_argument("--log-dir", default="logs")
+    parser.add_argument("--output-dir", help="Plan search dir (default: reports/, or "
+                    "reports/<account>/ with --account)")
+    parser.add_argument("--log-dir", help="Undo-log dir (default: logs/, or logs/<account>/ "
+                    "with --account)")
     parser.add_argument("--config", default="config.yaml")
+    parser.add_argument("--account", help="Account from accounts.yaml (for credentials/token "
+                    "and per-account plan/log dirs)")
+    parser.add_argument("--accounts", help="Account registry path (default: config accounts_path)")
     parser.add_argument("--execute", action="store_true", help="Actually move verified folders to Trash")
     parser.add_argument("--confirm", action="store_true", help="Required together with --execute")
     parser.add_argument("--limit", type=int, help="Only act on the first N verified rows (smoke test)")
@@ -290,7 +295,36 @@ def main(argv=None):
         print("Refusing to execute: pass BOTH --execute and --confirm.")
         return 2
 
-    plan_path = args.plan or _latest_plan(args.output_dir)
+    cfg = {"credentials_path": "credentials.json", "token_path": "token.json",
+           "output_dir": "reports"}
+    if os.path.exists(args.config):
+        import yaml
+
+        with open(args.config, encoding="utf-8") as f:
+            cfg.update(yaml.safe_load(f) or {})
+    if args.account:
+        from .accounts import UnknownAccountError, get_account, load_registry
+
+        try:
+            entry = get_account(
+                args.account,
+                load_registry(
+                    accounts_path=args.accounts or cfg.get("accounts_path") or "accounts.yaml",
+                    config_path=args.config,
+                ),
+            )
+        except UnknownAccountError as exc:
+            print(str(exc))
+            return 2
+        cfg["credentials_path"] = entry["credentials_path"]
+        cfg["token_path"] = entry["token_path"]
+    output_dir = args.output_dir or (
+        os.path.join(cfg.get("output_dir") or "reports", args.account)
+        if args.account else "reports"
+    )
+    log_dir = args.log_dir or (os.path.join("logs", args.account) if args.account else "logs")
+
+    plan_path = args.plan or _latest_plan(output_dir)
     if not plan_path or not os.path.exists(plan_path):
         print("No plan CSV found. Run `python -m src.plan` first.")
         return 2
@@ -300,13 +334,6 @@ def main(argv=None):
     n_trash = sum(1 for r in rows if r["action"] in TRASH_ACTIONS)
     n_move = sum(1 for r in rows if r["action"] in MOVE_ACTIONS)
     print(f"Rows: {len(rows)} actioned ({n_trash} trash, {n_move} move)\n")
-
-    cfg = {"credentials_path": "credentials.json", "token_path": "token.json"}
-    if os.path.exists(args.config):
-        import yaml
-
-        with open(args.config, encoding="utf-8") as f:
-            cfg.update(yaml.safe_load(f) or {})
 
     scopes = [FULL_SCOPE] if args.execute else [READONLY_SCOPE]
     try:
@@ -331,8 +358,8 @@ def main(argv=None):
     print(f"Items in verified-ok subtrees: {ok_trash_files} files to trash, "
           f"{sum(1 for r in results if r['verify_status'] == 'ok' and r.get('action') in MOVE_ACTIONS)} files to move")
 
-    os.makedirs(args.log_dir, exist_ok=True)
-    verify_log = os.path.join(args.log_dir, f"verify_{datetime.now().strftime('%Y%m%d_%H%M%S')}.jsonl")
+    os.makedirs(log_dir, exist_ok=True)
+    verify_log = os.path.join(log_dir, f"verify_{datetime.now().strftime('%Y%m%d_%H%M%S')}.jsonl")
     with open(verify_log, "w", encoding="utf-8") as f:
         for r in results:
             f.write(json.dumps(r) + "\n")
@@ -342,7 +369,7 @@ def main(argv=None):
         print("To execute: python -m src.apply --plan <plan> --execute --confirm")
         return 0
 
-    log_path = os.path.join(args.log_dir, f"apply_{datetime.now().strftime('%Y%m%d_%H%M%S')}.jsonl")
+    log_path = os.path.join(log_dir, f"apply_{datetime.now().strftime('%Y%m%d_%H%M%S')}.jsonl")
     summary = apply_rows(service, results, log_path, execute=True, limit=args.limit)
     print(f"\nExecuted: {summary['executed']}  Failed: {summary['failed']}")
     print(f"Undo log: {log_path}")

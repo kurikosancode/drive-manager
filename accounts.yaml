@@ -1,0 +1,13 @@
+accounts:
+  main:
+    label: Main
+    credentials_path: credentials.json
+    token_path: token.json
+  Kurikooo:
+    label: Kurikooo
+    credentials_path: /home/kuriko/projects/drive-manager/credentials.json
+    token_path: token_Kurikooo.json
+  arnocodev:
+    label: arnocodev
+    credentials_path: /home/kuriko/projects/drive-manager/credentials.json
+    token_path: token_arnocodev.json

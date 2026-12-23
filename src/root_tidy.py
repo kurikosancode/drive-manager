@@ -100,7 +100,7 @@ def write_plan(rows, output_dir, when=None):
         for r in rows:
             f.write(f"- [{r['action']}] `{r['folder_path']}` -> `{r['target_folder'] or '-'}` "
                     f"({r['file_count']} files; {r['reason']})\n")
-        f.write(f"\nExecute: `python -m src.apply --plan reports\\root_tidy_plan_{when}.csv --execute --confirm`\n")
+        f.write(f"\nExecute: `python3 -m src.apply --plan reports/root_tidy_plan_{when}.csv --execute --confirm`\n")
     return csv_path, md_path
 
 

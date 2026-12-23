@@ -71,7 +71,7 @@ def write_plan(rows, output_dir, when=None):
         "",
         "1. Open the CSV; delete rows (or set action=skip) to keep a file at root.",
         "2. Execute (creates type folders at root if missing, moves files, logs undo):",
-        f"   `python -m src.apply --plan reports\\loose_root_plan_{when}.csv --execute --confirm`",
+        f"   `python3 -m src.apply --plan reports/loose_root_plan_{when}.csv --execute --confirm`",
         "3. Undo moves back to root: `python -m src.undo --log <apply log> --execute --confirm`",
         "",
         "Full row list is in the CSV.",

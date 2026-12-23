@@ -78,7 +78,7 @@ def write_plan(rows, output_dir, when=None):
         f.write(f"- Review: {sum(1 for r in rows if r['action'] == 'review')}\n\n")
         for r in rows:
             f.write(f"- [{r['action']}] `{r['folder_path']}` — {r['file_count']} files ({r['reason']})\n")
-        f.write(f"\nExecute: `python -m src.apply --plan reports\\review_cleanup_plan_{when}.csv --execute --confirm`\n")
+        f.write(f"\nExecute: `python3 -m src.apply --plan reports/review_cleanup_plan_{when}.csv --execute --confirm`\n")
     return csv_path, md_path
 
 

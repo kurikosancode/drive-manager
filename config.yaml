@@ -1,6 +1,9 @@
 # Drive Organizer configuration
 credentials_path: credentials.json
 token_path: token.json
+accounts_path: accounts.yaml
+routing_path: routing.yaml
+audit_reminder_days: 30
 rules_path: rules.yaml
 output_dir: reports
 page_size: 1000

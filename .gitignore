@@ -2,10 +2,15 @@
 credentials.json
 token.json
 *.credentials.json
+credentials_*.json
+token_*.json
 
 # Generated output
+compressed_cache/
 reports/
 logs/
+dist/
+build/
 __pycache__/
 *.pyc
 .venv/

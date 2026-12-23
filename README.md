@@ -25,22 +25,48 @@ See `PLAN.md` for the full plan and safety model.
 - [x] Exact duplicates executed 2026-12-19: 1,836 files trashed across 1,139 groups
       (`logs/apply_20261219_104715.jsonl` 198 + `logs/apply_20261219_110102.jsonl` 1,638)
       **Drive now 4,169 owned files (was 11,191 owned / 24,276 total listed), 682 folders.**
-      Restore any run within ~30 days: `python -m src.undo --log logs\apply_<timestamp>.jsonl --execute --confirm`
+      Restore any run within ~30 days: `python3 -m src.undo --log logs/apply_<timestamp>.jsonl --execute --confirm`
 - [x] Topic organizing (v2) executed 2026-12-19: 88 top-level folders moved into
       Coding_Projects/, Ringo_Projects/, School/, Media_Assets/, Personal/,
       Downloads_Archives/ (`logs/apply_20261219_113233.jsonl`, undo moves back to root).
       Root now: 6 topic folders + Files_by_Type/ (review folders cleaned 2026-12-19: 5 empty trashed, 5 grouped; type folders tucked + unsorted distributed same day, `logs/apply_20261219_121159.jsonl` + `logs/apply_20261219_121239.jsonl`). Owned files: 4,172, 0 loose at root.
 - [x] Empty-folder sweep executed 2026-12-19: 55 empty husks trashed (`logs/apply_20261219_120925.jsonl`); 40 `.git`-internal empties left review-only in `reports/empty_sweep_plan_2026-12-19.csv`.
+- [x] Drive Manager Phase 0+1 built 2026-12-20 (Linux Mint): multi-account core
+      (`accounts.yaml` registry, `--account` on inventory/apply/undo, per-account
+      `reports/<account>/` + `logs/<account>/`, `account_id` on rows) and a Tkinter
+      GUI (`drive_manager_gui.py`) with quota cards, audit/plan/execute/undo via
+      cancellable subprocesses, plus a desktop shortcut (see below).
+- [x] Drive Manager Phase 2 built 2026-12-20: rule-based routing (`routing.yaml` +
+      `src/routing.py` dry-run planner with projected quotas, incl. `largest_free`
+      targeting) and cross-account transfer executor (`src/transfers.py`: download →
+      upload → size/md5 verify → trash source on move; same-account copy/move and
+      shortcuts native; Google-native flagged review/ export). GUI gains
+      Generate/Execute routing plan; transfer logs undo via `src.undo`.
+- [x] Drive Manager Phase 3 built 2026-12-20: Ringo bridge (`src/ringo_bridge.py`)
+      replaces `drive_sync.py` — Ringo `organize.py` runs unchanged as a
+      subprocess (GUI Ringo tab, incl. organize+plan one-flow), its
+      `sorted*/<Category>/` output is planned against `routing.yaml`
+      `ringo_categories` and uploaded idempotently to the routed
+      account/folder with an undo log (only files created by the run).
+- [x] Drive Manager Phase 4 built 2026-12-20: monthly audit reminder
+      (`audit_reminder_days` in `config.yaml`, GUI last-audit label) + one-click
+      Audit ALL accounts; new-top-folder delta plans (`src/delta.py`, only
+      folders new since the previous audit); shared-folder shortcut mirrors
+      into topics (`src/shortcuts.py`); manual cross-account folder moves via
+      routing (`--move-folder/--from-account/--to-account`); Linux packaging
+      script (`packaging/build_linux.sh`, PyInstaller bundle or source tarball).
 
 ## Setup (one-time, ~10 minutes)
 
 1. Install dependencies:
 
-   ```powershell
-   pip install -r requirements.txt
+   ```bash
+   python3 -m pip install -r requirements.txt   # or a .venv on fresh Mint installs
    ```
 
-2. Create Google credentials:
+2. On Linux Mint/Debian, Tkinter (GUI only) is a system package:
+   `sudo apt install python3-tk` — the CLI works without it.
+3. Create Google credentials:
 
    - https://console.cloud.google.com/ -> create project `drive-organizer`
    - APIs & Services -> Library -> enable **Google Drive API**
@@ -49,17 +75,57 @@ See `PLAN.md` for the full plan and safety model.
    - Download JSON, save as `credentials.json` in this folder.
      It is gitignored - never commit or share it.
 
+## GUI + desktop shortcut (Linux)
+
+```bash
+./install_desktop_shortcut.sh   # adds "Drive Manager" to Desktop + app menu
+python3 drive_manager_gui.py    # or double-click the shortcut
+```
+
+The GUI picks an account (from `accounts.yaml`), shows its quota, and runs
+audit → plan → preview → execute → undo as cancellable subprocesses with
+streamed output. Accounts are per-account: reports land in
+`reports/<account>/`, undo logs in `logs/<account>/`. Add more accounts
+in the GUI, or by hand in `accounts.yaml`, then run one audit per account
+to authorize it in the browser. **Account settings...** renames an account,
+edits its label/credential/token paths, or deletes it from the registry
+(files on disk are kept). **Generate ALL plans** / **Execute ALL plans...**
+run every plan type sequentially in one go (execute still asks once, lists
+every plan, and each plan re-verifies its rows live). The Plan tab also has
+**Generate routing plan** / **Execute routing plan...** for the cross-account
+`routing.yaml` rules (see `src/routing.py` / `src/transfers.py`); the planner
+prints projected quota per account, and transfers verify size/md5 before a
+move trashes its source. The header also has **Audit ALL accounts** (one-click
+monthly audit) with a last-audit reminder label, and the plan list includes
+*New top-level folders (delta)* and *Shared-folder shortcuts*. Manual
+one-off redistribution from the CLI:
+`python3 -m src.routing --move-folder Media --from-account main --to-account alt --move-action move`.
+The **Routing tab** edits per-folder overrides (any source folder — Drive
+top-level, PC input folder/subfolder, or Ringo category — pinned to an
+account + destination folder, saved into `routing.yaml`) and plans local
+PC → cloud uploads from chosen files/folders (copy, tree preserved,
+unmatched → review). Ringo Organizer's GUI also has a **Save to Drive
+Manager...** button that plans + uploads its sorted output through this
+bridge (manual confirm, streamed log). The Ringo unified app's Classify tab
+(the desktop shortcut entry point) has a **Drive Manager account** dropdown
+in its Drive row, and Drive Manager's Ringo tab has the same picker: choose
+a specific account and the whole sorted folder goes there (category
+destination folders still apply inside it) — no per‑category routing setup
+needed. Its “Connect Drive…” now opens Drive Manager for authorization
+instead of the old `drive_sync.py` flow.
+
 ## Run the read-only audit
 
-```powershell
-python -m src.inventory
+```bash
+python3 -m src.inventory                    # legacy single-account (reports/)
+python3 -m src.inventory --account main     # per-account (reports/main/)
 ```
 
 First run opens a browser once for read-only approval; later runs reuse
 `token.json`. Smoke-test with only the first 100 entries:
 
-```powershell
-python -m src.inventory --limit 100
+```bash
+python3 -m src.inventory --limit 100
 ```
 
 Reports land in `reports/`:
@@ -76,9 +142,9 @@ Reports land in `reports/`:
 
 Re-generate reports from a cached inventory JSON, or test the pipeline:
 
-```powershell
-python -m src.inventory --input-json path\to\cache.json
-python -m unittest discover -s tests -v
+```bash
+python3 -m src.inventory --input-json path/to/cache.json
+python3 -m unittest discover -s tests -v
 ```
 
 ## Configuration
@@ -88,6 +154,9 @@ python -m unittest discover -s tests -v
 - `config.yaml` - credentials paths, page size, excluded folder names.
   Add folders that are already perfect to `exclude_folder_names` to leave
   them out of merge analysis.
+- `accounts.yaml` - account name -> credential/token paths (Phase 0).
+  `--account <name>` on inventory/apply/undo selects one; without it the
+  legacy single-account paths apply.
 
 ## Design notes
 

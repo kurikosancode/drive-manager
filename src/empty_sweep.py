@@ -94,7 +94,7 @@ def write_plan(rows, output_dir, when=None):
         "Execution is deepest-first (children before parents).",
         "To veto a folder, delete its row or set action=skip in the CSV.",
         "",
-        f"Execute: `python -m src.apply --plan reports\\empty_sweep_plan_{when}.csv --execute --confirm`",
+        f"Execute: `python3 -m src.apply --plan reports/empty_sweep_plan_{when}.csv --execute --confirm`",
         "Undo: `python -m src.undo --log <apply log> --execute --confirm` (Trash, 30 days).",
         "",
         "Full row list is in the CSV.",

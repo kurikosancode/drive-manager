@@ -1,6 +1,6 @@
 # Drive Manager — Plan (GUI + multi-account + Ringo integration)
 
-Status: **DECISIONS LOCKED 2026-12-19 (§6) — plan only, awaiting build approval.**
+Status: **All phases built 2026-12-20 (Linux Mint): Phase 0 multi-account core, Phase 1 Tkinter GUI + desktop shortcut, Phase 2 routing/transfers, Phase 3 Ringo bridge, Phase 4 polish (monthly audit reminder + Audit ALL, new-folder delta plans, shared-folder shortcut mirrors, manual routing moves, Linux packaging script).** Decisions locked 2026-12-19 (§6).
 Locked: Desktop Tkinter GUI · main account first (multi-account plumbing ready) ·
 distribution = rule-based routing for new uploads (primary) ·
 Ringo: PC pipeline → Drive Manager uploads (replaces drive_sync role).

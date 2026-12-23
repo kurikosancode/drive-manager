@@ -138,7 +138,7 @@ def write_plan(rows, output_dir, when=None):
         "   To move a review folder anyway, set its action=move_proposed and fix target_folder if needed.",
         "2. Edit `topics.yaml` to reassign topics, then re-run `python -m src.topics` to regenerate.",
         "3. Execute:",
-        f"   `python -m src.apply --plan reports\\topic_plan_{when}.csv --execute --confirm`",
+        f"   `python3 -m src.apply --plan reports/topic_plan_{when}.csv --execute --confirm`",
         "4. Undo (folders move back to root): `python -m src.undo --log <apply log> --execute --confirm`",
         "",
         "Full row list is in the CSV.",
