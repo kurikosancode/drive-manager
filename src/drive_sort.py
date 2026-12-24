@@ -75,7 +75,7 @@ def drive_row_date(row):
 
 
 def build_sort_plan(rows, account, root, pattern="category-date",
-                    by_year=False, by_month=False):
+                    by_year=False, by_month=False, include_shared=False):
     """Changed rows only (action implied). Rows are inventory dicts."""
     root = str(root or "").strip().strip("/")
     if not root:
@@ -89,7 +89,7 @@ def build_sort_plan(rows, account, root, pattern="category-date",
             continue
         if (row.get("mimeType") or "") == FOLDER_MIME:
             continue
-        if str(row.get("is_owned") or "").lower() in ("false", "0"):
+        if not include_shared and str(row.get("is_owned") or "").lower() in ("false", "0"):
             continue
         path = str(row.get("path") or "").lstrip("/")
         if path != root and not path.startswith(root + "/"):
@@ -215,6 +215,14 @@ def execute_sort_plan(rows, service_factory, workers=4):
 
     def _job(row):
         svc = thread_svc(row["account_id"])
+        # Capability preflight: shared originals need Editor (canRename/
+        # canEdit); Viewer shares are skipped with an error, never forced.
+        caps = _execute_with_retry(lambda: svc.files().get(
+            fileId=row["file_id"], fields="capabilities(canEdit,canRename)"))
+        cap = (caps or {}).get("capabilities") or {}
+        if cap.get("canEdit") is False and cap.get("canRename") is False:
+            raise PermissionError(
+                f"no edit permission on {row['current_path']} (Viewer share?)")
         new_pid = desired_pid[(row["account_id"], row["desired_parent_path"])]
         old_pid = current_pid.get((row["account_id"], row["current_parent_path"]))
         extra = {}
@@ -251,7 +259,8 @@ def _plan_mode(args):
         inv_rows = list(csv.DictReader(f))
     rows, summary = build_sort_plan(
         inv_rows, args.account, args.root, pattern=args.pattern,
-        by_year=bool(args.by_year), by_month=bool(args.by_month))
+        by_year=bool(args.by_year), by_month=bool(args.by_month),
+        include_shared=bool(getattr(args, "include_shared", False)))
     csv_path, md_path = write_sort_plan(rows, summary, args.output_dir)
     print(f"Sort plan: {summary['changed']} to change, "
           f"{summary['skipped']} already correct")
@@ -298,6 +307,8 @@ def main(argv=None):
     p.add_argument("--pattern", choices=list(PATTERNS), default="category-date")
     p.add_argument("--by-year", action="store_true")
     p.add_argument("--by-month", action="store_true")
+    p.add_argument("--include-shared", action="store_true",
+                   help="Include shared-with-me files (Editor permission required at execute)")
     p.add_argument("--output-dir", default="reports")
     e = sub.add_parser("execute", help="Execute a sort plan")
     e.add_argument("--plan", required=True)

@@ -1052,6 +1052,10 @@ def _upload_cmd(args):
     # Pre-resolve every destination folder + listing serially, so worker
     # threads only do cache reads (googleapiclient services are created
     # per thread below; a shared service/Http is not thread-safe).
+    # Existing folders (incl. shared-with-me targets) get a permission
+    # preflight: a Viewer-only folder aborts the run before any upload.
+    from .apply import _execute_with_retry as _retry_preflight
+    _blocked_targets = []
     for acct, folder in sorted({(r["target_account"], r["target_folder"] or "")
                                 for r in targets}):
         svc0 = get_service(acct, True)
@@ -1068,8 +1072,28 @@ def _upload_cmd(args):
             pid = existing_ids[-1]
         else:
             pid = _ensure_path(svc0, folder, folder_cache)
+        if pid:
+            try:
+                _caps = (_retry_preflight(lambda p=pid: svc0.files().get(
+                    fileId=p, fields="capabilities(canEdit,canAddChildren)"))
+                    or {}).get("capabilities") or {}
+                _can_write = _caps.get("canEdit")
+                if _can_write is None:
+                    _can_write = _caps.get("canAddChildren")
+                print(f"TARGET_FOLDER {acct} {folder}: canEdit={_can_write}",
+                      flush=True)
+                if _can_write is False:
+                    _blocked_targets.append(f"{acct}:{folder}")
+            except Exception as _exc:
+                print(f"  TARGET_FOLDER {acct} {folder}: permission check "
+                      f"failed ({str(_exc)[:200]}), continuing", flush=True)
         if pid and pid not in listing_cache:
             listing_cache[pid] = _list_folder(svc0, pid)
+    if _blocked_targets:
+        print("TARGET_BLOCKED no write permission on: "
+              + ", ".join(_blocked_targets)
+              + "; refusing to upload (Editor access required)", flush=True)
+        return 2
 
     import threading
     from concurrent.futures import ThreadPoolExecutor, as_completed

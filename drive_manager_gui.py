@@ -130,6 +130,12 @@ def find_latest_local_plan():
     return hits[-1] if hits else None
 
 
+RINGO_COMPRESS_PRESETS = {
+    "Smallest (recommended)": (28, 720),
+    "Balanced": (23, 1080),
+    "High quality": (18, 0),
+}
+
 DRIVE_SORT_PATTERNS = {
     "Category + date + name": "category-date",
     "Date + name": "date",
@@ -178,6 +184,8 @@ class DriveManagerApp:
         self.ringo_backend_var = tk.StringVar(value="clip")
         self.ringo_ocr_var = tk.BooleanVar(value=True)
         self.ringo_dedupe_var = tk.BooleanVar(value=False)
+        self.ringo_compress_var = tk.StringVar(value="Smallest (recommended)")
+        self.ringo_encoder_var = tk.StringVar(value="Auto")
         self.ringo_account_var = tk.StringVar(value="(routing rules)")
         self.ringo_status_var = tk.StringVar(value="")
         self.route_folder_var = tk.StringVar()
@@ -193,6 +201,8 @@ class DriveManagerApp:
         self.drive_by_month_var = tk.BooleanVar(value=False)
         self.local_by_year_var = tk.BooleanVar(value=False)
         self.local_by_month_var = tk.BooleanVar(value=False)
+        self.drive_include_shared_var = tk.BooleanVar(value=False)
+        self.local_target_var = tk.StringVar(value="")
         self.status_var = tk.StringVar(value="Ready")
         self.last_audit_var = tk.StringVar(value="")
         self.audit_reminder_days = 30
@@ -224,16 +234,19 @@ class DriveManagerApp:
             top, textvariable=self.account_var, state="readonly", width=24)
         self.account_combo.pack(side="left", padx=(4, 12))
         self.account_combo.bind("<<ComboboxSelected>>", lambda e: self._on_account_changed())
-        ttk.Button(top, text="Add account...", command=self.add_account).pack(side="left")
-        ttk.Button(top, text="Account settings...", command=self.account_settings).pack(side="left", padx=6)
-        ttk.Button(top, text="Refresh quota", command=self.refresh_quota).pack(side="left", padx=6)
-        ttk.Button(top, text="Run audit (read-only)", command=self.run_audit).pack(side="left")
-        ttk.Button(top, text="Audit ALL accounts", command=self.audit_all_accounts).pack(side="left", padx=6)
-        self.cancel_btn = ttk.Button(top, text="Cancel", command=self.cancel_run, state="disabled")
-        self.cancel_btn.pack(side="left", padx=6)
         self.theme_btn = ttk.Button(top, text="☾ Dark",
                                     command=self._toggle_theme)
-        self.theme_btn.pack(side="left", padx=6)
+        self.theme_btn.pack(side="right", padx=6)
+        # Action buttons on their own row so nothing clips at min width.
+        actions = ttk.Frame(self.root, padding=(8, 0, 8, 4))
+        actions.pack(fill="x")
+        ttk.Button(actions, text="Add account...", command=self.add_account).pack(side="left")
+        ttk.Button(actions, text="Account settings...", command=self.account_settings).pack(side="left", padx=6)
+        ttk.Button(actions, text="Refresh quota", command=self.refresh_quota).pack(side="left", padx=6)
+        ttk.Button(actions, text="Run audit (read-only)", command=self.run_audit).pack(side="left")
+        ttk.Button(actions, text="Audit ALL accounts", command=self.audit_all_accounts).pack(side="left", padx=6)
+        self.cancel_btn = ttk.Button(actions, text="Cancel", command=self.cancel_run, state="disabled")
+        self.cancel_btn.pack(side="left", padx=6)
 
         quota = ttk.LabelFrame(self.root, text="Google storage quota", padding=6)
         quota.pack(fill="x", padx=8)
@@ -285,7 +298,7 @@ class DriveManagerApp:
         row2.pack(fill="x", pady=(8, 4))
         ttk.Label(row2, text="Plan CSV:").pack(side="left")
         self.plan_combo = ttk.Combobox(
-            row2, textvariable=self.plan_csv_var, state="readonly", width=72)
+            row2, textvariable=self.plan_csv_var, state="readonly", width=48)
         self.plan_combo.pack(side="left", padx=4, fill="x", expand=True)
         self.plan_combo.bind("<<ComboboxSelected>>", lambda e: self.load_preview())
         ttk.Button(row2, text="Refresh", command=lambda: self.refresh_plan_csvs()).pack(side="left")
@@ -340,32 +353,47 @@ class DriveManagerApp:
         ttk.Combobox(opt, textvariable=self.ringo_backend_var, state="readonly",
                      values=["clip", "mock"], width=10).pack(side="left", padx=4)
         ttk.Checkbutton(opt, text="OCR keywords", variable=self.ringo_ocr_var).pack(side="left", padx=6)
-        ttk.Checkbutton(opt, text="Skip files whose md5 already exists on Drive",
+
+        opt2 = ttk.Frame(ringo_tab)
+        opt2.grid(row=4, column=0, columnspan=3, sticky="w", pady=2)
+        ttk.Label(opt2, text="Video compression:").pack(side="left", padx=(10, 2))
+        ttk.Combobox(opt2, textvariable=self.ringo_compress_var,
+                     state="readonly", width=20,
+                     values=["Smallest (recommended)", "Balanced",
+                             "High quality"]).pack(side="left", padx=4)
+        ttk.Label(opt2, text="Encoder:").pack(side="left", padx=(6, 2))
+        ttk.Combobox(opt2, textvariable=self.ringo_encoder_var,
+                     state="readonly", width=9,
+                     values=["Auto", "GPU", "CPU"]).pack(side="left", padx=4)
+
+        opt3 = ttk.Frame(ringo_tab)
+        opt3.grid(row=5, column=0, columnspan=3, sticky="w", pady=2)
+        ttk.Checkbutton(opt3, text="Skip files whose md5 already exists on Drive",
                         variable=self.ringo_dedupe_var).pack(side="left", padx=6)
-        ttk.Label(opt, text="Upload account:").pack(side="left", padx=(10, 2))
+        ttk.Label(opt3, text="Upload account:").pack(side="left", padx=(10, 2))
         self.ringo_account_combo = ttk.Combobox(
-            opt, textvariable=self.ringo_account_var, state="readonly", width=18)
+            opt3, textvariable=self.ringo_account_var, state="readonly", width=17)
         self.ringo_account_combo.pack(side="left")
 
         btns = ttk.Frame(ringo_tab)
-        btns.grid(row=4, column=0, columnspan=3, sticky="w", pady=4)
+        btns.grid(row=6, column=0, columnspan=3, sticky="w", pady=4)
         ttk.Button(btns, text="Run Ringo organizer", command=self.run_ringo_organize).pack(side="left")
-        ttk.Button(btns, text="Organize + generate upload plan",
+        ttk.Button(btns, text="Organize + plan",
                    command=self.organize_and_plan).pack(side="left", padx=6)
         ttk.Button(btns, text="Generate upload plan",
                    command=self.generate_bridge_plan).pack(side="left")
-        ttk.Button(btns, text="Upload planned files...",
+        ttk.Button(btns, text="Upload planned…",
                    command=lambda: self.execute_bridge_plan()).pack(side="left", padx=6)
 
         flow_label = ttk.Label(
-            ringo_tab, wraplength=900, justify="left",
+            ringo_tab, wraplength=700, justify="left",
             text="Flow: pick the screenshots folder, Run Ringo organizer (CLIP/OCR "
                  "sorting, originals untouched), Generate upload plan (routing.yaml "
                  "sends each category to an account/folder), Upload planned files "
                  "(confirm; already-uploaded files are skipped).")
-        flow_label.grid(row=5, column=0, columnspan=3, sticky="w", pady=6)
-        ttk.Label(ringo_tab, textvariable=self.ringo_status_var, wraplength=900,
-                  justify="left").grid(row=6, column=0, columnspan=3, sticky="w")
+        flow_label.grid(row=7, column=0, columnspan=3, sticky="w", pady=6)
+        ttk.Label(ringo_tab, textvariable=self.ringo_status_var, wraplength=700,
+                  justify="left").grid(row=8, column=0, columnspan=3, sticky="w")
 
         routing_page = ttk.Frame(content, padding=8)
         routing_page.grid(row=0, column=0, sticky="nsew")
@@ -429,6 +457,14 @@ class DriveManagerApp:
                    command=self.generate_local_plan).pack(side="left")
         ttk.Button(local_btns2, text="Execute local upload plan...",
                    command=lambda: self.execute_local_plan()).pack(side="left", padx=6)
+        dest_row = ttk.Frame(local_frame)
+        dest_row.pack(fill="x", pady=2)
+        ttk.Label(dest_row, text="Drive destination (blank = routing rules):").pack(
+            side="left", padx=4)
+        ttk.Entry(dest_row, textvariable=self.local_target_var,
+                  width=36).pack(side="left", padx=4)
+        ttk.Label(dest_row, text="e.g. Archive/2026/Phone — shared folders need Editor access",
+                  style="Muted.TLabel").pack(side="left", padx=6)
         ttk.Label(local_frame, wraplength=900, justify="left",
                   text="Copy + preserve tree: local originals stay put; unmatched "
                        "source folders become review rows until you assign them above."
@@ -466,6 +502,11 @@ class DriveManagerApp:
                         variable=self.drive_by_year_var).pack(side="left", padx=4)
         ttk.Checkbutton(drow, text="By month",
                         variable=self.drive_by_month_var).pack(side="left", padx=4)
+        ttk.Checkbutton(drow, text="Include shared (Editor only)",
+                        variable=self.drive_include_shared_var).pack(
+                            side="left", padx=4)
+        ttk.Button(drow, text="↻ Re-audit & Refresh",
+                   command=self._reaudit_drive_tree).pack(side="left", padx=6)
         ttk.Button(drow, text="Refresh Directory",
                    command=self.refresh_drive_tree).pack(side="left", padx=6)
         srow = ttk.Frame(drive_tab)
@@ -539,8 +580,15 @@ class DriveManagerApp:
                     except (TypeError, ValueError):
                         size = 0
                     parts = path.split("/")
-                    top = parts[0] if len(parts) > 1 else "(root files)"
-                    slot = groups.setdefault(top, {"count": 0, "size": 0, "kids": {}})
+                    shared = str(row.get("is_owned") or "").lower() in ("false", "0")
+                    if len(parts) > 1:
+                        real_top = parts[0]
+                        top = f"Shared: {real_top}" if shared else real_top
+                    else:
+                        real_top = ""
+                        top = "(shared root files)" if shared else "(root files)"
+                    slot = groups.setdefault(
+                        top, {"count": 0, "size": 0, "kids": {}, "path": real_top})
                     slot["count"] += 1
                     slot["size"] += size
                     if len(parts) > 2:
@@ -554,16 +602,21 @@ class DriveManagerApp:
         for i, top in enumerate(sorted(groups)):
             slot = groups[top]
             iid = f"top{i}"
-            self._drive_iids[iid] = top
+            self._drive_iids[iid] = slot.get("path") or top
             self.drive_tree.insert("", "end", iid=iid, text=top,
                                    values=(f"{slot['count']:,}",
                                            human_bytes(slot["size"])))
             for j, (kid_name, kid) in enumerate(sorted(slot["kids"].items())):
                 ciid = f"{iid}_{j}"
-                self._drive_iids[ciid] = f"{top}/{kid_name}"
+                real_top = slot.get("path") or top
+                self._drive_iids[ciid] = f"{real_top}/{kid_name}" if real_top else kid_name
                 self.drive_tree.insert(iid, "end", iid=ciid, text=kid_name,
                                        values=(f"{kid['count']:,}",
                                                human_bytes(kid["size"])))
+        if not groups:
+            self.status_var.set(
+                f"Inventory for {account} has 0 files — click ↻ Re-audit & Refresh.")
+            return
         self.status_var.set(
             f"Drive directory from {os.path.basename(inv)} ({account})")
 
@@ -599,6 +652,8 @@ class DriveManagerApp:
             cmd.append("--by-year")
         if self.drive_by_month_var.get():
             cmd.append("--by-month")
+        if self.drive_include_shared_var.get():
+            cmd.append("--include-shared")
         self.run_command(cmd, "plan", "Generating Drive sort plan...")
 
     def execute_drive_sort_plan(self):
@@ -894,6 +949,9 @@ class DriveManagerApp:
         elif kind == "ringo_flow":
             self.refresh_ringo_status()
             self.refresh_plan_csvs()
+        elif kind == "drive_audit":
+            self.refresh_last_audit()
+            self.refresh_drive_tree()
 
     def cancel_run(self):
         self._pending_commands = []
@@ -1140,6 +1198,24 @@ class DriveManagerApp:
         self.run_command(self._bridge_plan_cmd(ringo_dir, sorted_dir), "plan",
                          "Generating Ringo upload plan...")
 
+    def _bridge_compress_flags(self):
+        crf, max_height = RINGO_COMPRESS_PRESETS.get(
+            self.ringo_compress_var.get(),
+            RINGO_COMPRESS_PRESETS["Smallest (recommended)"])
+        enc = str(self.ringo_encoder_var.get() or "Auto").split()[0].lower()
+        if enc not in ("auto", "gpu", "cpu"):
+            enc = "auto"
+        return ["--crf", str(crf), "--max-height", str(max_height),
+                "--encoder", enc, "--preset", "medium"]
+
+    def _reaudit_drive_tree(self):
+        if not self._require_account():
+            return
+        self.run_command(
+            [sys.executable, "-m", "src.inventory",
+             "--account", self.current_account()],
+            "drive_audit", "Re-auditing Drive (refreshes the directory tree)...")
+
     def execute_bridge_plan(self, path=None):
         path = path or find_latest_bridge_plan()
         if not path:
@@ -1154,7 +1230,7 @@ class DriveManagerApp:
         ):
             return
         cmd = [sys.executable, "-m", "src.ringo_bridge", "upload",
-               "--plan", path, "--execute", "--confirm"]
+               "--plan", path, "--execute", "--confirm"] + self._bridge_compress_flags()
         if self.ringo_dedupe_var.get():
             cmd.append("--dedupe-by-md5")
         self.run_command(cmd, "execute", "Uploading Ringo files...")
@@ -1285,6 +1361,11 @@ class DriveManagerApp:
             cmd.append("--by-year")
         if self.local_by_month_var.get():
             cmd.append("--by-month")
+        _dest = self.local_target_var.get().strip()
+        if _dest:
+            cmd += ["--target-folder", _dest]
+            if self.current_account():
+                cmd += ["--target-account", self.current_account()]
         self.run_command(cmd, "plan", "Generating local upload plan...")
 
     def execute_local_plan(self, path=None):
@@ -1301,7 +1382,7 @@ class DriveManagerApp:
         ):
             return
         cmd = [sys.executable, "-m", "src.local_upload", "--plan", path,
-               "--execute", "--confirm"]
+               "--execute", "--confirm"] + self._bridge_compress_flags()
         if self.local_dedupe_var.get():
             cmd.append("--dedupe-by-md5")
         self.run_command(cmd, "execute", "Uploading local files...")
