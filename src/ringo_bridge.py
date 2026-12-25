@@ -190,6 +190,9 @@ def _load_upload_options(args):
                         else (pct_file if pct_file is not None else 90))
     max_cli = getattr(args, "max_run_gb", None)
     max_run_gb = max_cli if max_cli is not None else file_opts.get("max_run_gb")
+    prefix_cli = getattr(args, "unrouted_target_prefix", None)
+    prefix = prefix_cli if prefix_cli is not None \
+        else file_opts.get("unrouted_target_prefix")
     return {
         "disabled_categories": disabled,
         "skip_extensions": skip_ext,
@@ -199,6 +202,7 @@ def _load_upload_options(args):
         "storage_limit_pct": storage_pct,
         "account_limits_pct": account_limits,
         "max_run_gb": float(max_run_gb) if max_run_gb else None,
+        "unrouted_target_prefix": str(prefix).strip("/") if prefix else None,
     }
 
 
@@ -265,6 +269,24 @@ def build_bridge_plan(entries, rules, quotas=None, known_accounts=None, override
                              source_keys=e.get("source_keys")) or next(
                                  (r for r in rules if rule_matches(synthetic, r)), None)
         if rule is None:
+            prefix = opts.get("unrouted_target_prefix")
+            if prefix and e["category"] != "_Trash":
+                fb_acct = target_account_override or "main"
+                if known is not None and fb_acct not in known:
+                    rows.append({**_row_base(e), "action": "review",
+                                 "target_account": "", "target_folder": "",
+                                 "rule_name": "", "needs_export": "false",
+                                 "reason": f"unrouted category '{e['category']}' "
+                                           f"fallback account {fb_acct} unknown"})
+                else:
+                    rows.append({**_row_base(e), "action": "upload",
+                                 "target_account": fb_acct,
+                                 "target_folder": f"{prefix}/{e['category']}",
+                                 "rule_name": "unrouted-fallback",
+                                 "needs_export": "false",
+                                 "reason": f"no routing rule; unrouted fallback "
+                                           f"-> {prefix}/{e['category']}"})
+                continue
             rows.append({**_row_base(e), "action": "review",
                          "target_account": "", "target_folder": "",
                          "rule_name": "", "needs_export": "false",
@@ -1466,6 +1488,8 @@ def _add_upload_option_args(parser):
                         help="Per-account limit: 'Kurikooo:85' (repeatable)")
     parser.add_argument("--max-run-gb", type=float, default=None,
                         help="Block upload if this run exceeds N GiB (compressed sizes)")
+    parser.add_argument("--unrouted-target-prefix", default=None,
+                        help="Upload unrouted categories to <prefix>/<Category> instead of review (e.g. Share)")
 
 
 def main(argv=None):

@@ -80,6 +80,44 @@ rules:
   action: copy
   ringo_categories:
   - Video Diary
+# Review custom folders that match existing Share organization:
+# merge into the existing Share subfolder instead of a new top-level.
+- name: ringo_custom_bes
+  target_account: main
+  target_folder: Share/School/BES
+  action: copy
+  ringo_categories:
+  - BES
+- name: ringo_custom_laco
+  target_account: main
+  target_folder: Share/School/Laco
+  action: copy
+  ringo_categories:
+  - Laco
+- name: ringo_custom_camera
+  target_account: main
+  target_folder: Share/Memories/Camera
+  action: copy
+  ringo_categories:
+  - Camera
+- name: ringo_custom_personal
+  target_account: main
+  target_folder: Share/Personal
+  action: copy
+  ringo_categories:
+  - Personal
+- name: ringo_custom_memories
+  target_account: main
+  target_folder: Share/Memories
+  action: copy
+  ringo_categories:
+  - Memories
+- name: ringo_custom_phone_stuff
+  target_account: main
+  target_folder: Share/Phone Stuff
+  action: copy
+  ringo_categories:
+  - Phone Stuff
 # Non-image/video phone files sorted by type in Ringo (classify_files.py),
 # kept grouped under Ringo/Files_by_Type/<Type>/.
 - name: ringo_type_audio
@@ -133,6 +171,7 @@ rules:
 overrides: []
 # Shared upload-option defaults (both GUIs + bridge CLI; CLI flags win).
 upload_options:
+  unrouted_target_prefix: Share
   disabled_categories: []
   skip_extensions: []
   skip_category_extensions: {}
