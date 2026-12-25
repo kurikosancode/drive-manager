@@ -104,7 +104,7 @@ The **Routing tab** edits per-folder overrides (any source folder — Drive
 top-level, PC input folder/subfolder, or Ringo category — pinned to an
 account + destination folder, saved into `routing.yaml`) and plans local
 PC → cloud uploads from chosen files/folders (copy, tree preserved,
-unmatched → review). Ringo Organizer's GUI also has a **Save to Drive
+unmatched → review). Ringo Sorter's GUI also has a **Save to Drive
 Manager...** button that plans + uploads its sorted output through this
 bridge (manual confirm, streamed log). The Ringo unified app's Classify tab
 (the desktop shortcut entry point) has a **Drive Manager account** dropdown

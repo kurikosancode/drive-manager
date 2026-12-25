@@ -16,6 +16,7 @@ import queue
 import subprocess
 import sys
 import threading
+from datetime import datetime
 
 ROOT = os.path.dirname(os.path.abspath(__file__))
 if ROOT not in sys.path:
@@ -202,6 +203,8 @@ class DriveManagerApp:
         self.local_by_year_var = tk.BooleanVar(value=False)
         self.local_by_month_var = tk.BooleanVar(value=False)
         self.drive_include_shared_var = tk.BooleanVar(value=False)
+        self.drive_upload_report_var = tk.BooleanVar(value=True)
+        self.drive_manual_dest_var = tk.StringVar(value="")
         self.local_target_var = tk.StringVar(value="")
         self.status_var = tk.StringVar(value="Ready")
         self.last_audit_var = tk.StringVar(value="")
@@ -521,6 +524,26 @@ class DriveManagerApp:
                        "execute writes an undo log.",
                   wraplength=740, justify="left",
                   style="Muted.TLabel").pack(side="left", padx=8)
+        arow = ttk.Frame(drive_tab)
+        arow.pack(fill="x", pady=2)
+        ttk.Label(arow, text="Shared folder:").pack(side="left", padx=4)
+        ttk.Button(arow, text="Analyze + Generate Simplify Plan",
+                   command=self._analyze_shared_folder).pack(side="left", padx=4)
+        ttk.Button(arow, text="Execute Simplify Plan…",
+                   command=self._execute_simplify_plan).pack(side="left", padx=4)
+        ttk.Checkbutton(arow, text="Upload report to Drive folder",
+                        variable=self.drive_upload_report_var).pack(
+                            side="left", padx=6)
+        ttk.Button(arow, text="🎬 Compress Videos…",
+                   command=self._compress_drive_videos).pack(side="left", padx=6)
+        mrow = ttk.Frame(drive_tab)
+        mrow.pack(fill="x", pady=2)
+        ttk.Label(mrow, text="Manual destination for root folder:").pack(
+            side="left", padx=4)
+        ttk.Entry(mrow, textvariable=self.drive_manual_dest_var,
+                  width=40).pack(side="left", padx=4)
+        ttk.Label(mrow, text="unclear folders only — applied to next plan",
+                  style="Muted.TLabel").pack(side="left", padx=6)
         tree_frame = ttk.Frame(drive_tab)
         tree_frame.pack(fill="both", expand=True, pady=4)
         self.drive_tree = ttk.Treeview(
@@ -674,6 +697,183 @@ class DriveManagerApp:
         cmd = [sys.executable, "-m", "src.drive_sort", "execute",
                "--plan", path, "--execute", "--confirm", "--workers", "4"]
         self.run_command(cmd, "execute", "Sorting Drive files...")
+
+    def _analyze_shared_folder(self):
+        if not self._require_account():
+            return
+        account = self.current_account()
+        inv = self._latest_inventory_csv(account)
+        if not inv:
+            messagebox.showerror(
+                "Drive Manager", "No inventory CSV yet — run Re-audit first.")
+            return
+        root = self.drive_root_var.get().strip().strip("/")
+        if not root:
+            messagebox.showerror(
+                "Drive Manager",
+                "Set the Folder (double-click it in the tree) first.")
+            return
+        cmd = [sys.executable, "-m", "src.shared_analysis", "plan",
+               "--inventory", inv, "--account", account, "--root", root,
+               "--output-dir", os.path.join(ROOT, "reports")]
+        if self.drive_include_shared_var.get():
+            cmd.append("--include-shared")
+        if self.drive_by_year_var.get():
+            cmd.append("--by-year")
+        manual_dest = self.drive_manual_dest_var.get().strip().strip("/")
+        if manual_dest:
+            cmd += ["--manual-folder", f"{root}={manual_dest}"]
+        self.run_command(cmd, "plan", "Analyzing folder + generating simplify plan...")
+
+    def _execute_simplify_plan(self):
+        hits = sorted(glob.glob(os.path.join(
+            ROOT, "reports", "drive_simplify_plan_*.csv")),
+            key=os.path.getmtime)
+        if not hits:
+            messagebox.showerror("Drive Manager",
+                                 "No simplify plan yet — generate one first.")
+            return
+        path = hits[-1]
+        if not messagebox.askyesno(
+                "Execute simplify plan?",
+                f"Apply {os.path.basename(path)}?\n\n"
+                "Metadata-only rename/move/trash with capability checks; "
+                "every action is written to an undo log."):
+            return
+        cmd = [sys.executable, "-m", "src.shared_analysis", "execute",
+               "--plan", path, "--execute", "--confirm", "--workers", "4"]
+        if self.drive_upload_report_var.get():
+            cmd.append("--upload-report")
+        self.run_command(cmd, "execute", "Simplifying Drive folder...")
+
+    def _compress_drive_videos(self):
+        if not self._require_account():
+            return
+        account = self.current_account()
+        root = self.drive_root_var.get().strip().strip("/")
+        if not root:
+            messagebox.showerror(
+                "Drive Manager",
+                "Set the Folder (double-click it in the tree) first.")
+            return
+        inv = self._latest_inventory_csv(account)
+        if not inv:
+            messagebox.showerror(
+                "Drive Manager", "No inventory CSV yet — run Re-audit first.")
+            return
+        from src.drive_compress import list_folder_videos
+        with open(inv, newline="", encoding="utf-8") as f:
+            inv_rows = list(csv.DictReader(f))
+        videos = list_folder_videos(inv_rows, account, root)
+        if not videos:
+            messagebox.showinfo(
+                "Drive Manager", f"No videos found under {root} in the inventory.")
+            return
+
+        dlg = tk.Toplevel(self.root)
+        dlg.title(f"Compress videos — {root}")
+        dlg.geometry("820x520")
+        try:
+            dlg.transient(self.root)
+        except Exception:
+            pass
+        frame = ttk.Frame(dlg, padding=12)
+        frame.pack(fill="both", expand=True)
+        ttk.Label(frame, text="Tick videos to compress (downloads, transcodes, re-uploads):",
+                  style="Muted.TLabel").pack(anchor="w", pady=(0, 6))
+        tree = ttk.Treeview(frame, columns=("sel", "name", "size", "date"),
+                            show="headings", selectmode="none", height=14)
+        tree.heading("sel", text="")
+        tree.heading("name", text="File")
+        tree.heading("size", text="Size")
+        tree.heading("date", text="Date")
+        tree.column("sel", width=40, anchor="center")
+        tree.column("name", width=520)
+        tree.column("size", width=110, anchor="e")
+        tree.column("date", width=110)
+        tree.pack(fill="both", expand=True)
+        state = {}
+        for i, r in enumerate(videos):
+            iid = str(i)
+            state[iid] = True
+            tree.insert("", "end", iid=iid, text="",
+                        values=("☑", r.get("path") or r.get("name") or "",
+                                human_bytes(r.get("size_int") or 0),
+                                str(r.get("createdTime") or "")[:10]))
+
+        def _toggle(event):
+            iid = tree.identify_row(event.y)
+            if not iid:
+                return
+            state[iid] = not state.get(iid, True)
+            vals = list(tree.item(iid, "values"))
+            vals[0] = "☑" if state[iid] else "☐"
+            tree.item(iid, values=vals)
+
+        tree.bind("<Button-1>", _toggle)
+        mode_var = tk.StringVar(value="Keep both (compressed copy alongside)")
+        mrow = ttk.Frame(frame)
+        mrow.pack(fill="x", pady=(8, 0))
+        ttk.Label(mrow, text="After compressing:").pack(side="left", padx=4)
+        ttk.Combobox(mrow, textvariable=mode_var, width=34, state="readonly",
+                     values=["Keep both (compressed copy alongside)",
+                             "Replace original (trash after verified upload)"]).pack(
+                                 side="left", padx=4)
+        ttk.Button(mrow, text="Select all", command=lambda: _set_all(True)).pack(
+            side="left", padx=4)
+        ttk.Button(mrow, text="Select none", command=lambda: _set_all(False)).pack(
+            side="left", padx=4)
+
+        def _set_all(on):
+            for iid in state:
+                state[iid] = on
+                vals = list(tree.item(iid, "values"))
+                vals[0] = "☑" if on else "☐"
+                tree.item(iid, values=vals)
+
+        def _go():
+            chosen = [videos[int(iid)] for iid, on in state.items() if on]
+            if not chosen:
+                messagebox.showwarning("Drive Manager",
+                                       "Tick at least one video first.", parent=dlg)
+                return
+            mode = "replace" if mode_var.get().startswith("Replace") else "keep"
+            if not messagebox.askyesno(
+                    "Compress Drive videos?",
+                    f"{len(chosen)} video(s) from {root} will be downloaded, "
+                    f"transcoded and uploaded "
+                    f"({'replacing originals' if mode == 'replace' else 'as __compressed copies'}).",
+                    parent=dlg):
+                return
+            ids_path = os.path.join(
+                ROOT, "reports",
+                f"drive_compress_selected_{datetime.now().strftime('%Y%m%d_%H%M%S')}.csv")
+            with open(ids_path, "w", newline="", encoding="utf-8") as f:
+                writer = csv.DictWriter(
+                    f, fieldnames=["file_id", "name", "path", "parents", "size_int"])
+                writer.writeheader()
+                for r in chosen:
+                    writer.writerow({
+                        "file_id": r.get("id") or "", "name": r.get("name") or "",
+                        "path": r.get("path") or "", "parents": r.get("parents") or "",
+                        "size_int": r.get("size_int") or ""})
+            crf, max_height = RINGO_COMPRESS_PRESETS.get(
+                self.ringo_compress_var.get(),
+                RINGO_COMPRESS_PRESETS["Smallest (recommended)"])
+            cmd = [sys.executable, "-m", "src.drive_compress",
+                   "--account", account, "--ids-file", ids_path,
+                   "--mode", mode, "--crf", str(crf),
+                   "--max-height", str(max_height),
+                   "--encoder", str(self.ringo_encoder_var.get()).split()[0].lower(),
+                   "--workers", "2"]
+            dlg.destroy()
+            self.run_command(cmd, "execute", "Compressing Drive videos...")
+
+        brow = ttk.Frame(frame)
+        brow.pack(fill="x", pady=(8, 0))
+        ttk.Button(brow, text="Compress Selected", command=_go,
+                   style="Accent.TButton").pack(side="left", padx=4)
+        ttk.Button(brow, text="Cancel", command=dlg.destroy).pack(side="left", padx=4)
 
     def _build_log_pane(self):
         bottom = ttk.Frame(self.root, padding=(8, 0, 8, 8))
