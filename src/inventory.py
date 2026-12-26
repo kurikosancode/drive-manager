@@ -78,7 +78,9 @@ def _list_page(service, page_size, page_token, retries=5):
             status = getattr(exc, "status_code", None) or getattr(
                 getattr(exc, "resp", None), "status", None
             )
-            if status not in (403, 429, 500, 503) or attempt == retries - 1:
+            transient = isinstance(exc, (ConnectionError, TimeoutError))
+            if (status not in (403, 429, 500, 503) and not transient) \
+                    or attempt == retries - 1:
                 raise
             wait = 2**attempt * 2
             print(f"  API error {status}, retrying in {wait}s...", flush=True)

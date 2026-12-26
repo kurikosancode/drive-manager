@@ -10,73 +10,73 @@ rules:
 # for a whole run (folders stay the same). No per-folder overrides.
 - name: ringo_anime
   target_account: main
-  target_folder: Ringo/Anime
+  target_folder: Share/Anime
   action: copy
   ringo_categories:
   - Anime
 - name: ringo_duolingo
   target_account: main
-  target_folder: Ringo/Duolingo
+  target_folder: Share/Duolingo
   action: copy
   ringo_categories:
   - Duolingo
 - name: ringo_games
   target_account: main
-  target_folder: Ringo/Games
+  target_folder: Share/Games
   action: copy
   ringo_categories:
   - Games
 - name: ringo_films
   target_account: main
-  target_folder: Ringo/Films
+  target_folder: Share/Films
   action: copy
   ringo_categories:
   - Films
 - name: ringo_memes
   target_account: main
-  target_folder: Ringo/Memes
+  target_folder: Share/Memes
   action: copy
   ringo_categories:
   - Memes
 - name: ringo_youtube
   target_account: main
-  target_folder: Ringo/YouTube
+  target_folder: Share/Social/YouTube
   action: copy
   ringo_categories:
   - YouTube
 - name: ringo_facebook
   target_account: main
-  target_folder: Ringo/Facebook
+  target_folder: Share/Social/Facebook
   action: copy
   ringo_categories:
   - Facebook
 - name: ringo_tiktok
   target_account: main
-  target_folder: Ringo/TikTok
+  target_folder: Share/Social/TikTok
   action: copy
   ringo_categories:
   - TikTok
 - name: ringo_school_code
   target_account: main
-  target_folder: Ringo/School and Code
+  target_folder: Share/School
   action: copy
   ringo_categories:
   - School and Code
 - name: ringo_others
   target_account: main
-  target_folder: Ringo/Others
+  target_folder: Share/Personal
   action: copy
   ringo_categories:
   - Others
 - name: ringo_review
   target_account: main
-  target_folder: Ringo/_Review
+  target_folder: Share/Unsorted/_Review
   action: copy
   ringo_categories:
   - _Review
 - name: ringo_video_diary
   target_account: main
-  target_folder: Ringo/Video Diary
+  target_folder: Share/Life Journal
   action: copy
   ringo_categories:
   - Video Diary
@@ -122,49 +122,49 @@ rules:
 # kept grouped under Ringo/Files_by_Type/<Type>/.
 - name: ringo_type_audio
   target_account: main
-  target_folder: Ringo/Files_by_Type/03_Audio_Music
+  target_folder: Share/Files_by_Type/03_Audio_Music
   action: copy
   ringo_categories:
   - 03_Audio_Music
 - name: ringo_type_code
   target_account: main
-  target_folder: Ringo/Files_by_Type/08_Code_Data
+  target_folder: Share/Files_by_Type/08_Code_Data
   action: copy
   ringo_categories:
   - 08_Code_Data
 - name: ringo_type_sheets
   target_account: main
-  target_folder: Ringo/Files_by_Type/05_Spreadsheets
+  target_folder: Share/Files_by_Type/05_Spreadsheets
   action: copy
   ringo_categories:
   - 05_Spreadsheets
 - name: ringo_type_slides
   target_account: main
-  target_folder: Ringo/Files_by_Type/06_Presentations
+  target_folder: Share/Files_by_Type/06_Presentations
   action: copy
   ringo_categories:
   - 06_Presentations
 - name: ringo_type_documents
   target_account: main
-  target_folder: Ringo/Files_by_Type/04_Documents_PDFs
+  target_folder: Share/Files_by_Type/04_Documents_PDFs
   action: copy
   ringo_categories:
   - 04_Documents_PDFs
 - name: ringo_type_archives
   target_account: main
-  target_folder: Ringo/Files_by_Type/07_Archives
+  target_folder: Share/Files_by_Type/07_Archives
   action: copy
   ringo_categories:
   - 07_Archives
 - name: ringo_type_installers
   target_account: main
-  target_folder: Ringo/Files_by_Type/09_Installers
+  target_folder: Share/Files_by_Type/09_Installers
   action: copy
   ringo_categories:
   - 09_Installers
 - name: ringo_type_other
   target_account: main
-  target_folder: Ringo/Files_by_Type/10_Other_Unsorted
+  target_folder: Share/Files_by_Type/10_Other_Unsorted
   action: copy
   ringo_categories:
   - 10_Other_Unsorted

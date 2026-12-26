@@ -544,6 +544,13 @@ class DriveManagerApp:
                   width=40).pack(side="left", padx=4)
         ttk.Label(mrow, text="unclear folders only — applied to next plan",
                   style="Muted.TLabel").pack(side="left", padx=6)
+        urow = ttk.Frame(drive_tab)
+        urow.pack(fill="x", pady=2)
+        ttk.Label(urow, text="Unsorted:").pack(side="left", padx=4)
+        ttk.Button(urow, text="Plan Unsorted Placement",
+                   command=self._plan_unsorted).pack(side="left", padx=4)
+        ttk.Button(urow, text="Execute Unsorted Plan…",
+                   command=self._execute_unsorted_plan).pack(side="left", padx=4)
         tree_frame = ttk.Frame(drive_tab)
         tree_frame.pack(fill="both", expand=True, pady=4)
         self.drive_tree = ttk.Treeview(
@@ -874,6 +881,43 @@ class DriveManagerApp:
         ttk.Button(brow, text="Compress Selected", command=_go,
                    style="Accent.TButton").pack(side="left", padx=4)
         ttk.Button(brow, text="Cancel", command=dlg.destroy).pack(side="left", padx=4)
+
+    def _plan_unsorted(self):
+        if not self._require_account():
+            return
+        account = self.current_account()
+        inv = self._latest_inventory_csv(account)
+        if not inv:
+            messagebox.showerror(
+                "Drive Manager", "No inventory CSV yet — run Re-audit first.")
+            return
+        cmd = [sys.executable, "-m", "src.shared_analysis", "unsorted-plan",
+               "--inventory", inv, "--account", account,
+               "--root", "Share/Unsorted",
+               "--output-dir", os.path.join(ROOT, "reports")]
+        self.run_command(cmd, "plan", "Planning Unsorted placement...")
+
+    def _execute_unsorted_plan(self):
+        hits = sorted(glob.glob(os.path.join(
+            ROOT, "reports", "drive_unsorted_plan_*.csv")),
+            key=os.path.getmtime)
+        if not hits:
+            messagebox.showerror("Drive Manager",
+                                 "No Unsorted plan yet — generate one first.")
+            return
+        path = hits[-1]
+        if not messagebox.askyesno(
+                "Execute Unsorted placement?",
+                f"Apply {os.path.basename(path)}?\n\n"
+                "Moves files from Share/Unsorted into their organized "
+                "folders and trashes exact-duplicate copies (undo-logged, "
+                "recoverable from Trash). _Review stays put."):
+            return
+        cmd = [sys.executable, "-m", "src.shared_analysis", "execute",
+               "--plan", path, "--execute", "--confirm", "--workers", "4"]
+        if self.drive_upload_report_var.get():
+            cmd.append("--upload-report")
+        self.run_command(cmd, "execute", "Placing Unsorted files...")
 
     def _build_log_pane(self):
         bottom = ttk.Frame(self.root, padding=(8, 0, 8, 8))

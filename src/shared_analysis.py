@@ -42,7 +42,7 @@ from .ringo_bridge import _file_date
 FOLDER_MIME = "application/vnd.google-apps.folder"
 FIELDS = ["action", "account_id", "file_id", "current_path", "current_name",
           "current_parent_path", "desired_name", "desired_parent_path",
-          "keeper_path", "reason"]
+          "keeper_path", "reason", "owner_email"]
 
 
 def _is_shared(row):
@@ -169,6 +169,7 @@ def build_simplify_plan(rows, account, root, include_shared=False,
             "desired_name": desired_name,
             "desired_parent_path": desired_parent,
             "keeper_path": keeper, "reason": reason,
+            "owner_email": r.get("owner_email") or "",
         }
 
     def _dest_parent(r):
@@ -190,9 +191,19 @@ def build_simplify_plan(rows, account, root, include_shared=False,
     actions = []
 
     # 1) Exact duplicates -> trash extras (keeper: owned, newest, shortest path).
+    #    Codes-internal groups are report-only (vendored deps repeat per project).
+    #    Files already quarantined in _Duplicates_ToReview (Phase 1 dup
+    #    extras awaiting owner deletion) are invisible to dup planning.
     for group in analysis["_exact_dups"]:
-        members = [r for r in group if id(r) in file_ids]
+        members = [r for r in group if id(r) in file_ids
+                   and not str(r.get("path") or "").lstrip("/").startswith(
+                       root + "/_Duplicates_ToReview/")]
         if len(members) < 2:
+            continue
+        def _top_seg(r):
+            parts = str(r.get("path") or "").lstrip("/").split("/")
+            return parts[1] if len(parts) > 1 and parts[0] == root.split("/")[0] else ""
+        if all(_top_seg(r) == "Codes" for r in members):
             continue
         members.sort(key=lambda r: (not _is_shared(r),
                                     str(r.get("modifiedTime") or "") > "",
@@ -200,6 +211,10 @@ def build_simplify_plan(rows, account, root, include_shared=False,
                                     len(str(r.get("path") or ""))), reverse=True)
         keeper = members[0]
         for extra in members[1:]:
+            # Never trash copies inside Codes (vendored deps repeat per
+            # project by design; Codes is report-only for duplicates).
+            if str(extra.get("path") or "").lstrip("/").startswith(root + "/Codes/"):
+                continue
             actions.append(_row(
                 extra, "trash_file", extra.get("name") or "",
                 os.path.dirname(str(extra.get("path") or "")),
@@ -228,6 +243,10 @@ def build_simplify_plan(rows, account, root, include_shared=False,
 
         canonical = max(sibs, key=_count)
         canon_path = str(canonical.get("path") or "").lstrip("/")
+        if canon_path.startswith(root + "/Codes/"):
+            continue  # Codes internals are report-only (see dup exclusion)
+        if canon_path.startswith(root + "/_Duplicates_ToReview/"):
+            continue  # quarantined extras are pending owner deletion; leave them
         for other in sibs:
             if other["id"] == canonical["id"]:
                 continue
@@ -261,15 +280,32 @@ def build_simplify_plan(rows, account, root, include_shared=False,
                 "reason": "empty after merging files into canonical folder",
             })
 
-    # 3) Folder renames to cleaned names (skip folders being merged away).
+    # 3) Folder renames to cleaned names (skip folders being merged away,
+    #    and skip inside Codes — repo folder names are the user's business).
     merging_away = {a["file_id"] for a in actions if a["action"] == "trash_folder"}
     for f in analysis["_folders"]:
         if f.get("id") in merging_away:
+            continue
+        if str(f.get("path") or "").lstrip("/").startswith(root + "/Codes/"):
             continue
         if _is_shared(f) and not include_shared:
             continue
         path = str(f.get("path") or "").lstrip("/")
         if not path.startswith(root + "/") and path != root:
+            continue
+        # Deliberate machine names (Files_by_Type/02_Videos, quarantine
+        # buckets) and game-asset folders (Osu skins) keep their names:
+        # renaming breaks routing targets / game paths. Code trees
+        # (…/src/…) and short acronyms (BES, CE) also keep theirs.
+        if "_" in (f.get("name") or ""):
+            continue
+        if "/src/" in path or ("/" + path).endswith("/src"):
+            continue
+        if (f.get("name") or "").isupper() and len(f.get("name") or "") <= 5:
+            continue
+        if path.startswith(root + "/Games/Osu/") \
+                or path.startswith(root + "/_Duplicates_ToReview/") \
+                or path.startswith(root + "/Phone Stuff/"):
             continue
         clean = _norm_folder_name(f.get("name") or "")
         if clean and clean != (f.get("name") or ""):
@@ -297,15 +333,73 @@ def build_simplify_plan(rows, account, root, include_shared=False,
                     r, "move_file", r.get("name") or "", dest,
                     "group loose file by year"))
 
+    # 4a) Loose files directly in Gym Progress / Memories -> year folders.
+    if by_year:
+        for r in files:
+            if id(r) not in file_ids or r.get("id") in planned:
+                continue
+            path = str(r.get("path") or "").lstrip("/")
+            parent = os.path.dirname(path)
+            if parent in (f"{root}/Gym Progress", f"{root}/Memories"):
+                day = drive_row_date(r)
+                if day:
+                    actions.append(_row(
+                        r, "move_file", r.get("name") or "",
+                        f"{parent}/{day.year}", "group loose file by year"))
+                    planned[r.get("id")] = True
+
+    # 4b) Manual whole-folder moves: every unplanned file under a manual
+    #     source root moves to the destination preserving its subpath;
+    #     source folders left empty are trashed (deepest first).
+    if manual_map:
+        for r in files:
+            if r.get("id") in planned:
+                continue
+            path = str(r.get("path") or "").lstrip("/")
+            if path.startswith(root + "/Codes/"):
+                continue  # manual moves never relocate files out of Codes
+            for src_root, dest_root in sorted(manual_map.items(),
+                                              key=lambda kv: -len(kv[0])):
+                if path.startswith(src_root + "/"):
+                    rel = path[len(src_root) + 1:]
+                    rel_parent = os.path.dirname(rel)
+                    dest_parent = f"{dest_root}/{rel_parent}" if rel_parent else dest_root
+                    actions.append(_row(
+                        r, "move_file", r.get("name") or "", dest_parent,
+                        f"manual destination for {src_root}"))
+                    planned[r.get("id")] = True
+                    break
+        for f in sorted(analysis["_folders"],
+                        key=lambda f: -len(str(f.get("path") or ""))):
+            fpath = str(f.get("path") or "").lstrip("/")
+            if fpath not in manual_map:
+                continue
+            descendants = [r for r in files
+                           if str(r.get("path") or "").lstrip("/").startswith(fpath + "/")]
+            if descendants and all(r.get("id") in planned for r in descendants):
+                actions.append({
+                    "action": "trash_folder",
+                    "account_id": f.get("account_id") or account,
+                    "file_id": f.get("id") or "", "current_path": fpath,
+                    "current_name": f.get("name") or "",
+                    "current_parent_path": os.path.dirname(fpath),
+                    "desired_name": f.get("name") or "",
+                    "desired_parent_path": os.path.dirname(fpath),
+                    "keeper_path": manual_map[fpath],
+                    "reason": "empty after manual move",
+                })
+
     # Manual folder assignments override destinations for matched files.
     if manual_map:
         for a in actions:
-            if a["action"] in ("move_file", "rename_folder"):
-                src = Path(a["current_path"])
+            if a["action"] == "move_file":
                 for src_root, dest_root in sorted(manual_map.items(),
                                                   key=lambda kv: -len(kv[0])):
                     if a["current_path"].startswith(src_root + "/"):
-                        a["desired_parent_path"] = dest_root
+                        rel = a["current_path"][len(src_root) + 1:]
+                        rel_parent = os.path.dirname(rel)
+                        a["desired_parent_path"] = (
+                            f"{dest_root}/{rel_parent}" if rel_parent else dest_root)
                         a["reason"] = (a["reason"]
                                        + f"; manual destination for {src_root}")
                         break
@@ -349,7 +443,7 @@ def write_report_md(actions, summary, account, root, log_path=""):
     return "\n".join(lines) + "\n"
 
 
-def execute_simplify_plan(rows, service_factory, workers=4):
+def execute_simplify_plan(rows, service_factory, workers=4, account_resolver=None):
     """Apply plan rows (rename/move/trash) in parallel with capability checks."""
     from .apply import _execute_with_retry
     from .ringo_bridge import _ensure_path, _find_path_ids_anywhere
@@ -362,33 +456,59 @@ def execute_simplify_plan(rows, service_factory, workers=4):
             main_svcs[account] = service_factory(account)
         return main_svcs[account]
 
-    # Resolve/create desired parent folders serially.
+    # Quarantine folder for trash actions on files the executing
+    # account cannot delete (e.g. Editor in a shared folder): extras
+    # are moved there instead of failing, for the owner to delete later.
+    quarantine_pid = None
+    if any(r["action"] in ("trash_file", "trash_folder") for r in rows):
+        try:
+            _q_svc = main_svc(rows[0]["account_id"])
+            quarantine_pid = _ensure_path(_q_svc, "Share/_Duplicates_ToReview",
+                                          folder_cache)
+        except Exception as exc:
+            print(f"  quarantine folder unavailable: {str(exc)[:200]}",
+                  flush=True)
+
+    # Resolve/create desired parent folders serially, deduped by path.
+    # Paths with a cached ancestor go straight to _ensure_path (which
+    # itself hits the cache per segment); only roots with no cached
+    # ancestor pay for an anywhere lookup. Current parents are NOT
+    # resolved here — _job reads each file's parents[] from its own
+    # capabilities call. A network failure for one folder must not
+    # abort the whole run: unresolved folders become per-job errors.
     desired_pid = {}
-    current_pid = {}
     for r in rows:
-        svc0 = main_svc(r["account_id"])
-        for key, path, create in (
-                ((r["account_id"], r["desired_parent_path"]), r["desired_parent_path"], True),
-                ((r["account_id"], r["current_parent_path"]), r["current_parent_path"], False)):
-            if key in desired_pid and not create:
-                continue
-            if key in current_pid and not create:
-                continue
-            ids = _find_path_ids_anywhere(svc0, path) if path else None
-            if ids:
-                walked = []
-                for seg, fid in zip([s for s in str(path).split("/") if s.strip()], ids):
-                    walked.append(seg.strip())
-                    folder_cache["/".join(walked)] = fid
-                pid = ids[-1]
-            elif create and path:
-                pid = _ensure_path(svc0, path, folder_cache)
+        key = (r["account_id"], r["desired_parent_path"])
+        if key in desired_pid:
+            continue
+        path = key[1]
+        try:
+            svc0 = main_svc(key[0])
+            if path in folder_cache:
+                pid = folder_cache[path]
             else:
-                pid = None
-            if create:
-                desired_pid[key] = pid
-            else:
-                current_pid[key] = pid
+                parts = [s for s in str(path).split("/") if s.strip()]
+                has_ancestor = any("/".join(parts[:i]) in folder_cache
+                                   for i in range(1, len(parts) + 1))
+                if has_ancestor:
+                    pid = _ensure_path(svc0, path, folder_cache)
+                else:
+                    ids = _find_path_ids_anywhere(svc0, path) if path else None
+                    if ids:
+                        walked = []
+                        for seg, fid in zip(parts, ids):
+                            walked.append(seg.strip())
+                            folder_cache["/".join(walked)] = fid
+                        pid = ids[-1]
+                    elif path:
+                        pid = _ensure_path(svc0, path, folder_cache)
+                    else:
+                        pid = None
+        except Exception as exc:
+            print(f"  folder resolution failed for {path}: "
+                  f"{str(exc)[:200]}", flush=True)
+            pid = None
+        desired_pid[key] = pid
 
     thread_local = threading.local()
 
@@ -402,15 +522,35 @@ def execute_simplify_plan(rows, service_factory, workers=4):
 
     def _caps(svc, file_id):
         resp = _execute_with_retry(lambda: svc.files().get(
-            fileId=file_id, fields="capabilities(canEdit,canRename,canDelete)"))
-        return (resp or {}).get("capabilities") or {}
+            fileId=file_id,
+            fields="capabilities(canEdit,canRename,canDelete),parents"))
+        resp = resp or {}
+        return (resp.get("capabilities") or {}, resp.get("parents") or [])
 
     def _job(row):
-        svc = thread_svc(row["account_id"])
+        # Trash actions execute as the file's owner account when a
+        # resolver is supplied: Editors can move others' files in a
+        # shared folder but cannot trash them (canDelete=False).
+        acct = row["account_id"]
+        if row["action"] in ("trash_file", "trash_folder") and account_resolver:
+            acct = account_resolver(row.get("owner_email"), acct) or acct
+        svc = thread_svc(acct)
         action = row["action"]
-        caps = _caps(svc, row["file_id"])
+        caps, parents_list = _caps(svc, row["file_id"])
+        old_pid = parents_list[0] if parents_list else None
         if action == "trash_file" or action == "trash_folder":
             if caps.get("canDelete") is False:
+                if caps.get("canEdit") and quarantine_pid:
+                    extra = {"addParents": quarantine_pid}
+                    if old_pid:
+                        extra["removeParents"] = old_pid
+                    _execute_with_retry(lambda: svc.files().update(
+                        fileId=row["file_id"],
+                        body={"name": row["desired_name"]}, **extra))
+                    return {**row, "event": "quarantined",
+                            "ts": datetime.now(timezone.utc).isoformat(),
+                            "old_parent_id": old_pid,
+                            "new_parent_id": quarantine_pid}
                 raise PermissionError(
                     f"no delete permission on {row['current_path']}")
             _execute_with_retry(lambda: svc.files().update(
@@ -420,7 +560,9 @@ def execute_simplify_plan(rows, service_factory, workers=4):
                 raise PermissionError(
                     f"no edit permission on {row['current_path']} (Viewer share?)")
             new_pid = desired_pid.get((row["account_id"], row["desired_parent_path"]))
-            old_pid = current_pid.get((row["account_id"], row["current_parent_path"]))
+            if row["desired_parent_path"] != row["current_parent_path"] and not new_pid:
+                raise RuntimeError(
+                    f"unresolved destination folder {row['desired_parent_path']}")
             extra = {}
             if new_pid and new_pid != old_pid:
                 extra["addParents"] = new_pid
@@ -430,8 +572,7 @@ def execute_simplify_plan(rows, service_factory, workers=4):
                 fileId=row["file_id"], body={"name": row["desired_name"]}, **extra))
         return {**row, "event": "simplified",
                 "ts": datetime.now(timezone.utc).isoformat(),
-                "old_parent_id": current_pid.get(
-                    (row["account_id"], row["current_parent_path"])),
+                "old_parent_id": old_pid if action != "trash_file" and action != "trash_folder" else (parents_list[0] if parents_list else None),
                 "new_parent_id": desired_pid.get(
                     (row["account_id"], row["desired_parent_path"]))}
 
@@ -439,11 +580,16 @@ def execute_simplify_plan(rows, service_factory, workers=4):
     renamed = errors = 0
     entries = []
     done = 0
-    # File actions first, folder trashes last (folders must be empty by then).
-    ordered = [r for r in rows if r["action"] != "trash_folder"] + \
-              [r for r in rows if r["action"] == "trash_folder"]
+    # File actions in parallel first; folder trashes serially afterwards,
+    # deepest paths first (folders must be empty by then, and serial
+    # ordering avoids parent/child races).
+    file_rows = [r for r in rows if r["action"] != "trash_folder"]
+    folder_rows = sorted(
+        [r for r in rows if r["action"] == "trash_folder"],
+        key=lambda r: -str(r["current_path"]).count("/"))
+    total = len(file_rows) + len(folder_rows)
     with ThreadPoolExecutor(max_workers=max(1, int(workers or 1))) as pool:
-        futures = [pool.submit(_job, r) for r in ordered]
+        futures = [pool.submit(_job, r) for r in file_rows]
         for fut in as_completed(futures):
             done += 1
             try:
@@ -452,8 +598,222 @@ def execute_simplify_plan(rows, service_factory, workers=4):
             except Exception as exc:
                 errors += 1
                 print(f"  FAILED simplify: {str(exc)[:300]}", flush=True)
-            print(f"progress {done}/{len(ordered)} simplifying", flush=True)
+            print(f"progress {done}/{total} simplifying", flush=True)
+    for r in folder_rows:
+        done += 1
+        try:
+            entries.append(_job(r))
+            renamed += 1
+        except Exception as exc:
+            errors += 1
+            print(f"  FAILED simplify folder: {str(exc)[:300]}", flush=True)
+        print(f"progress {done}/{total} simplifying", flush=True)
     return renamed, errors, entries
+
+
+RINGO_CATEGORY_DESTINATIONS = {
+    "Anime": "Share/Anime", "Memes": "Share/Memes", "Games": "Share/Games",
+    "School and Code": "Share/School", "Duolingo": "Share/Duolingo",
+    "Films": "Share/Films", "YouTube": "Share/Social/YouTube",
+    "Facebook": "Share/Social/Facebook", "TikTok": "Share/Social/TikTok",
+    "Others": "Share/Personal", "Video Diary": "Share/Life Journal",
+}
+NAMED_FOLDER_DESTINATIONS = {
+    "SoundRecorder": "Share/Memories/SoundRecorder",
+    "compressed vids": "Share/Phone Stuff/compressed vids",
+    "Rewind": "Share/Memories/Rewind",
+    "ScreenRecord Low": "Share/Edit/ScreenRecord Low",
+    "Trips": "Share/Memories/Trips",
+    "Schedule": "Share/Schedule",
+    "Important vids": "Share/Life Journal/Important vids",
+    "School Shit": "Share/School/School Shit",
+    "Thumbnail Ideas": "Share/Edit/Thumbnail Ideas",
+    "Icons": "Share/Edit/Icons",
+    "Remini": "Share/Memories/Remini",
+    "Food": "Share/Memories/Food",
+    "Tiktok": "Share/Social/TikTok",
+}
+
+
+def build_unsorted_placement_plan(all_rows, account, root="Share/Unsorted"):
+    """Place every file under root (default Share/Unsorted).
+
+    Duplicate detection is global across Share: Unsorted copies whose
+    content exists elsewhere in Share are trashed (keeper outside
+    wins); groups entirely inside Unsorted keep one copy (preferring a
+    Ringo-category path, then newest). Remaining files move by the
+    Ringo-category / named-folder destination maps above. _Review and
+    unknown direct files stay put.
+    """
+    root = str(root or "").strip().strip("/")
+    share_root = root.split("/")[0]
+
+    def _under(r):
+        p = str(r.get("path") or "").lstrip("/")
+        return p == root or p.startswith(root + "/")
+
+    def _is_under(r):
+        return _under(r)
+
+    def _size(r):
+        try:
+            return int(r.get("size_int") or 0)
+        except (TypeError, ValueError):
+            return 0
+
+    unsorted_files = [r for r in all_rows if _under(r)
+                      and (r.get("mimeType") or "") != FOLDER_MIME]
+    share_files = [r for r in all_rows
+                   if str(r.get("path") or "").lstrip("/").startswith(share_root + "/")
+                   and (r.get("mimeType") or "") != FOLDER_MIME]
+    actions = []
+    planned = {}
+
+    def _row(r, action, desired_name, desired_parent, reason, keeper=""):
+        return {
+            "action": action, "account_id": r.get("account_id") or account,
+            "file_id": r.get("id") or "", "current_path": r.get("path") or "",
+            "current_name": r.get("name") or "",
+            "current_parent_path": os.path.dirname(str(r.get("path") or "").lstrip("/")),
+            "desired_name": desired_name,
+            "desired_parent_path": desired_parent,
+            "keeper_path": keeper, "reason": reason,
+            "owner_email": r.get("owner_email") or "",
+        }
+
+    # Duplicates: global groups by (md5, size).
+    groups = {}
+    for r in share_files:
+        md5 = str(r.get("md5Checksum") or "")
+        if md5 and _size(r) > 0:
+            groups.setdefault((md5, _size(r)), []).append(r)
+    for group in groups.values():
+        if len(group) < 2:
+            continue
+        inside = [r for r in group if _under(r)]
+        outside = [r for r in group if not _under(r)]
+        if not inside:
+            continue
+        if outside:
+            keeper = sorted(outside, key=lambda r: (
+                not _is_shared(r), str(r.get("modifiedTime") or "")),
+                reverse=True)[0]
+            targets = inside
+        else:
+            def _keeper_key(r):
+                p = str(r.get("path") or "")
+                return ("/Ringo/" in p, str(r.get("modifiedTime") or ""))
+            keeper = sorted(inside, key=_keeper_key, reverse=True)[0]
+            targets = [r for r in inside if r["id"] != keeper["id"]]
+        for extra in targets:
+            actions.append(_row(
+                extra, "trash_file", extra.get("name") or "",
+                os.path.dirname(str(extra.get("path") or "")),
+                f"exact duplicate (md5+size) of keeper {keeper.get('path')}",
+                keeper=str(keeper.get("path") or "")))
+            planned[extra.get("id")] = True
+
+    # Placement moves for remaining Unsorted files.
+    staying = 0
+    for r in unsorted_files:
+        if r.get("id") in planned:
+            continue
+        path = str(r.get("path") or "").lstrip("/")
+        rel = path[len(root) + 1:] if path.startswith(root + "/") else ""
+        if not rel:
+            staying += 1
+            continue
+        parts = rel.split("/")
+        dest_base = None
+        rel_after = parts[1:]
+        if parts[0] == "Ringo" and len(parts) > 1:
+            cat = parts[1]
+            if cat == "_Review":
+                staying += 1
+                continue
+            if cat == "Files_by_Type":
+                dest_base = "Share/Files_by_Type"
+                rel_after = parts[2:]
+            elif cat in RINGO_CATEGORY_DESTINATIONS:
+                dest_base = RINGO_CATEGORY_DESTINATIONS[cat]
+                rel_after = parts[2:]
+        elif parts[0] == "Files_by_Type":
+            dest_base = "Share/Files_by_Type"
+            rel_after = parts[1:]
+        elif parts[0] in NAMED_FOLDER_DESTINATIONS:
+            dest_base = NAMED_FOLDER_DESTINATIONS[parts[0]]
+            rel_after = parts[1:]
+        if dest_base is None:
+            staying += 1
+            continue
+        rel_parent = os.path.dirname("/".join(rel_after)) if rel_after else ""
+        dest_parent = f"{dest_base}/{rel_parent}" if rel_parent else dest_base
+        actions.append(_row(
+            r, "move_file", r.get("name") or "", dest_parent,
+            f"Unsorted placement -> {dest_base}"))
+        planned[r.get("id")] = True
+
+    # Trash source folders left empty (deepest first, root itself excluded).
+    folder_rows = [r for r in all_rows if _under(r)
+                   and (r.get("mimeType") or "") == FOLDER_MIME]
+    staying_paths = [str(r.get("path") or "").lstrip("/")
+                     for r in unsorted_files if r.get("id") not in planned]
+    for f in sorted(folder_rows, key=lambda f: -len(str(f.get("path") or ""))):
+        fpath = str(f.get("path") or "").lstrip("/")
+        if fpath == root:
+            continue
+        if any(p == fpath or p.startswith(fpath + "/") for p in staying_paths):
+            continue
+        actions.append({
+            "action": "trash_folder", "account_id": f.get("account_id") or account,
+            "file_id": f.get("id") or "", "current_path": fpath,
+            "current_name": f.get("name") or "",
+            "current_parent_path": os.path.dirname(fpath),
+            "desired_name": f.get("name") or "",
+            "desired_parent_path": os.path.dirname(fpath),
+            "keeper_path": "", "reason": "empty after Unsorted placement",
+        })
+
+    summary = {
+        "file_count": len(unsorted_files),
+        "folder_count": len(folder_rows),
+        "total_size": sum(_size(r) for r in unsorted_files),
+        "shared_count": sum(1 for r in unsorted_files if _is_shared(r)),
+        "exact_duplicate_files": sum(1 for a in actions if a["action"] == "trash_file"),
+        "exact_duplicate_groups": len([g for g in groups.values() if len(g) > 1]),
+        "empty_folders": 0, "similar_clusters": 0,
+        "loose_files": staying,
+        "planned_actions": len(actions),
+        "by_action": dict(Counter(a["action"] for a in actions)),
+        "by_destination": dict(Counter(
+            "/".join(a["desired_parent_path"].split("/")[:3])
+            for a in actions if a["action"] == "move_file")),
+        "staying": staying,
+    }
+    return actions, summary
+
+
+def _unsorted_plan_mode(args):
+    with open(args.inventory, newline="", encoding="utf-8") as f:
+        inv_rows = list(csv.DictReader(f))
+    actions, summary = build_unsorted_placement_plan(
+        inv_rows, args.account, root=args.root)
+    os.makedirs(args.output_dir, exist_ok=True)
+    stamp = date.today().isoformat()
+    csv_path = os.path.join(args.output_dir, f"drive_unsorted_plan_{stamp}.csv")
+    with open(csv_path, "w", newline="", encoding="utf-8") as f:
+        writer = csv.DictWriter(f, fieldnames=FIELDS, extrasaction="ignore")
+        writer.writeheader()
+        writer.writerows(actions)
+    md_path = os.path.join(args.output_dir, f"drive_unsorted_{stamp}.md")
+    Path(md_path).write_text(
+        write_report_md(actions, summary, args.account, args.root),
+        encoding="utf-8")
+    print(f"Unsorted placement: {summary['planned_actions']} actions "
+          f"{summary['by_action']} · staying {summary['staying']}")
+    print(f"By destination: {summary['by_destination']}")
+    print(f"CSV: {csv_path}\nMD:  {md_path}")
+    return 0
 
 
 def _plan_mode(args):
@@ -503,8 +863,53 @@ def _execute_mode(args):
         return get_service_for_account(account, scopes=[FULL_SCOPE],
                                        config_path=args.config)
 
-    renamed, errors, entries = execute_simplify_plan(rows, factory,
-                                                     workers=args.workers)
+    # Resolve owner emails -> DM account names (one about() call per
+    # account) so trash actions can execute as the file's owner.
+    _email_to_account = {}
+    if any(r["action"] in ("trash_file", "trash_folder") for r in rows):
+        try:
+            from .accounts import load_registry
+            from .apply import _execute_with_retry as _retry
+            from .auth import READONLY_SCOPE
+            _registry, _accounts_path = load_registry(
+                accounts_path=getattr(args, "accounts", None) or "accounts.yaml",
+                config_path=args.config)
+            for _acct in _registry:
+                try:
+                    # Only map accounts whose token already grants FULL
+                    # drive scope: trash-as-owner needs write access, and
+                    # requesting FULL from a read-only token would trigger
+                    # an interactive browser re-auth mid-run. Read-only
+                    # owners fall back to quarantine moves instead.
+                    from .accounts import resolve_paths as _rp
+                    from .auth import FULL_SCOPE as _FULL, granted_scopes
+                    _cred_path, _tok = _rp(_acct, _registry)
+                    if _FULL not in granted_scopes(_tok):
+                        continue
+                    # READONLY: about() email lookup must work even for
+                    # read-only tokens (e.g. main) — FULL would trigger
+                    # a browser re-auth flow for those accounts.
+                    _svc = get_service_for_account(
+                        _acct, scopes=[READONLY_SCOPE],
+                        accounts_path=_accounts_path,
+                        config_path=args.config)
+                    _about = _retry(lambda s=_svc: s.about().get(
+                        fields="user(emailAddress)"))
+                    _email = ((_about or {}).get("user") or {}).get("emailAddress")
+                    if _email:
+                        _email_to_account[_email] = _acct
+                except Exception:
+                    continue
+        except Exception:
+            _email_to_account = {}
+    print(f"Owner-account mapping for trash actions: {_email_to_account}",
+          flush=True)
+
+    def _resolver(owner_email, default):
+        return _email_to_account.get(owner_email or "", default)
+
+    renamed, errors, entries = execute_simplify_plan(
+        rows, factory, workers=args.workers, account_resolver=_resolver)
     os.makedirs(args.log_dir, exist_ok=True)
     log_path = os.path.join(
         args.log_dir, f"drive_simplify_{datetime.now().strftime('%Y%m%d_%H%M%S')}.jsonl")
@@ -562,6 +967,12 @@ def main(argv=None):
     p.add_argument("--manual-folder", action="append",
                    help="'Source/Path=Destination/Path' (repeatable)")
     p.add_argument("--output-dir", default="reports")
+    u = sub.add_parser("unsorted-plan",
+                       help="Plan placement for Share/Unsorted contents (dry-run)")
+    u.add_argument("--inventory", required=True)
+    u.add_argument("--account", required=True)
+    u.add_argument("--root", default="Share/Unsorted")
+    u.add_argument("--output-dir", default="reports")
     e = sub.add_parser("execute", help="Execute a simplify plan")
     e.add_argument("--plan", required=True)
     e.add_argument("--config", default="config.yaml")
@@ -572,6 +983,8 @@ def main(argv=None):
     e.add_argument("--execute", action="store_true")
     e.add_argument("--confirm", action="store_true")
     args = parser.parse_args(argv)
+    if args.cmd == "unsorted-plan":
+        return _unsorted_plan_mode(args)
     return _plan_mode(args) if args.cmd == "plan" else _execute_mode(args)
 
 
