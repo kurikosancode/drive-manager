@@ -158,6 +158,30 @@ def _norm_stem(name):
     return s or _stem(name).lower()
 
 
+def _name_core(name):
+    """Source-identifying core of a filename: strip Ringo-style leading
+    ``Category_YYYY-MM-DD_`` prefixes and trailing copy counters, so
+    re-uploads of the same source file match, e.g.
+    ``Anime_2026-12-24_1715351613491_1.jpg`` and
+    ``Anime_2024-05-10_1715351613491.jpg`` both -> ``1715351613491``;
+    ``Screenshot_20230202-210346.jpg`` and
+    ``Anime_2023-02-02_Screenshot_20230202-210346.jpg`` both ->
+    ``screenshot_20230202-210346``."""
+    s = _stem(name).lower().strip()
+    s = re.sub(r"^[a-z][a-z0-9 ]*?(?:[_ -]\d{4}-\d{2}-\d{2})[_ -]+", "", s)
+    # strip "(1)" / "- copy" style suffixes repeatedly...
+    for _ in range(3):
+        s2 = re.sub(r"(\s*-\s*copy|\s*\(\d+\)|[_ \-]*copy)$", "", s).strip()
+        if s2 == s:
+            break
+        s = s2
+    # ...then exactly ONE trailing _<n> copy counter — never the
+    # timestamp numbers that are part of the identifying core
+    # (IMG_20230102_124030_849_1 -> IMG_20230102_124030_849).
+    s = re.sub(r"_\d+$", "", s)
+    return re.sub(r"[_ ]+", "_", s).strip("_")
+
+
 def _seq_parts(name):
     m = _SEQ_RE.match(_stem(name).lower().strip())
     if not m:
@@ -632,9 +656,286 @@ def scan(rows, scope, out_prefix, workers=16, cache_dir="reports/thumb_cache"):
             "name_groups": len(name_groups), "plan": plan_csv, "md": md_path}
 
 
+def scan_identical2(rows, scope, out_prefix, workers=16,
+                    cache_dir="reports/thumb_cache"):
+    """Second-pass identical-copy hunt (trash/quarantine only).
+
+    Pass 1's keeper-only check with MAD<=3 missed genuine re-saved /
+    re-uploaded copies that (a) score MAD 3-4 after resizing while
+    almost no pixels actually change, (b) sit inside large chained
+    template clusters where they match a non-keeper twin, or (c) share
+    the source-identifying name core (epoch-ms / screenshot timestamp
+    tail) across different Ringo upload names. This pass unions
+    member-to-member verified pairs anywhere in scope:
+
+      hash gate: phash<=4/dhash<=10/hist<=0.30, or same name-core with
+                 phash<=10/dhash<=16/hist<=0.45
+      pixel gate: MAD<=3 & diff25<=3%, OR MAD<=6 & diff25<=1%
+                 (resized recompress), OR same name-core with
+                 MAD<=8 & diff25<=2%
+      plus same kind, aspect within 5%, video durations within 2%.
+
+    No group moves are planned — similar-but-distinct files stay put.
+    """
+    # Osu skin internals are excluded entirely: animation-frame
+    # sequences (play-skip-144..149, menu-back-22..48) and assets
+    # repeated per skin are structural by design, not duplicates —
+    # the same reason Codes is report-only in select_rows.
+    items_rows = [r for r in select_rows(rows, scope)
+                  if not str(r.get("path") or "").startswith("Share/Games/Osu/")]
+    print(f"identical2 scope={scope}: {len(items_rows)} files (Osu excluded)",
+          flush=True)
+
+    def _work(r):
+        cache_path = os.path.join(cache_dir, f"{r.get('id')}.jpg")
+        data = _fetch_thumb(_thumb_url(r.get("thumbnailLink")), cache_path)
+        img = Image.open(io.BytesIO(data))
+        img.load()
+        ph, dh, ah, hist = compute_hashes(img)
+        return r, ph, dh, ah, hist, cache_path
+
+    items = []
+    failures = 0
+    with ThreadPoolExecutor(max_workers=max(1, workers)) as pool:
+        futs = {pool.submit(_work, r): r for r in items_rows}
+        done = 0
+        for fut in as_completed(futs):
+            done += 1
+            try:
+                r, ph, dh, ah, hist, cache_path = fut.result()
+            except Exception as exc:  # noqa: BLE001
+                failures += 1
+                if failures <= 5:
+                    print(f"  thumb failed {futs[fut].get('path')}: {str(exc)[:120]}",
+                          flush=True)
+                continue
+            try:
+                w = int(r.get("width") or 0); h = int(r.get("height") or 0)
+            except (TypeError, ValueError):
+                w = h = 0
+            try:
+                dur = int(r.get("durationMillis") or 0)
+            except (TypeError, ValueError):
+                dur = 0
+            items.append({
+                "row": r, "phash": ph, "dhash": dh, "ahash": ah, "hist": hist,
+                "width": w, "height": h, "duration": dur,
+                "thumb_path": cache_path,
+                "kind": "video" if str(r.get("mimeType") or "").startswith("video/") else "image",
+                "parent": os.path.dirname(str(r.get("path") or "").lstrip("/")),
+            })
+            if done % 1000 == 0:
+                print(f"  hashed {done}/{len(items_rows)} (failures={failures})",
+                      flush=True)
+    print(f"hashed {len(items)} files, failures={failures}", flush=True)
+    n = len(items)
+    if n == 0:
+        return {"items": 0}
+
+    cores = [_name_core(it["row"].get("name") or "") for it in items]
+
+    def _core_eq(i, j):
+        c = cores[i]
+        return bool(c) and c == cores[j] and len(c) >= 8 \
+            and any(ch.isdigit() for ch in c)
+
+    def _metrics(i, j):
+        a, b = items[i], items[j]
+        return (_popcount(a["phash"] ^ b["phash"]),
+                _popcount(a["dhash"] ^ b["dhash"]),
+                _popcount(a["ahash"] ^ b["ahash"]),
+                float(np.abs(a["hist"] - b["hist"]).sum()))
+
+    gray_cache = {}
+
+    def _get_gray(i):
+        if i not in gray_cache:
+            if len(gray_cache) > 3000:
+                gray_cache.clear()
+            gray_cache[i] = _gray128(items[i]["thumb_path"])
+        return gray_cache[i]
+
+    def _verified(i, j):
+        a, b = items[i], items[j]
+        pd, dd, _ad, hist_l1 = _metrics(i, j)
+        core_eq = _core_eq(i, j)
+        info = {"pd": pd, "dd": dd, "hist": hist_l1,
+                "mad": None, "diff": None, "core_eq": core_eq}
+        if a["kind"] != b["kind"] or not _aspect_close(a, b):
+            return False, info
+        if a["kind"] == "video" and a.get("duration") and b.get("duration"):
+            if abs(a["duration"] - b["duration"]) > max(
+                    2000, 0.02 * max(a["duration"], b["duration"])):
+                return False, info
+        hash_ok = (pd <= 4 and dd <= 10 and hist_l1 <= 0.30) or \
+            (core_eq and pd <= 10 and dd <= 16 and hist_l1 <= 0.45)
+        if not hash_ok:
+            return False, info
+        mad, diff = _pixel_diff(_get_gray(i), _get_gray(j))
+        info["mad"], info["diff"] = mad, diff
+        if mad is None or diff is None:
+            return False, info
+        ok = (mad <= 3.0 and diff <= 0.03) \
+            or (mad <= 6.0 and diff <= 0.01) \
+            or (core_eq and mad <= 8.0 and diff <= 0.02)
+        return ok, info
+
+    # candidate pairs: globally close phashes + same name-core groups
+    ph_arr = np.array([it["phash"] for it in items], dtype=np.uint64)
+    candidates = set()
+    print("finding candidate pairs...", flush=True)
+    for i in range(n - 1):
+        dists = np.bitwise_count(ph_arr[i + 1:] ^ ph_arr[i])
+        for off in np.flatnonzero(dists <= 10):
+            candidates.add((i, i + 1 + int(off)))
+    core_groups = defaultdict(list)
+    for idx, c in enumerate(cores):
+        if len(c) >= 8 and any(ch.isdigit() for ch in c):
+            core_groups[(c, items[idx]["kind"])].append(idx)
+    n_core_pairs = 0
+    for idxs in core_groups.values():
+        if len(idxs) > 12:
+            continue  # generic core safety cap; true twins are small groups
+        for x in range(len(idxs)):
+            for y in range(x + 1, len(idxs)):
+                candidates.add((min(idxs[x], idxs[y]), max(idxs[x], idxs[y])))
+                n_core_pairs += 1
+    print(f"candidates: {len(candidates)} pairs ({n_core_pairs} name-core)",
+          flush=True)
+
+    uf = _UF(n)
+    pair_info = {}
+    for (i, j) in sorted(candidates):
+        ok, info = _verified(i, j)
+        info["ok"] = ok
+        pair_info[(i, j)] = info
+        if ok:
+            uf.union(i, j)
+    subclusters = sorted(uf.groups(), key=lambda g: -len(g))
+    print(f"identical subclusters: {len(subclusters)} covering "
+          f"{sum(len(c) for c in subclusters)} files", flush=True)
+
+    def _rec(ci, idx, role, keeper_path, info, cluster_size):
+        it = items[idx]
+        return {
+            "cluster": ci, "role": role,
+            "file_id": it["row"].get("id"), "path": it["row"].get("path"),
+            "name": it["row"].get("name"), "kind": it["kind"],
+            "width": it["width"], "height": it["height"],
+            "size_int": it["row"].get("size_int"),
+            "owner_email": it["row"].get("owner_email"),
+            "phash_to_keeper": info.get("pd", 0) if info else 0,
+            "dhash_to_keeper": info.get("dd", 0) if info else 0,
+            "hist_l1_to_keeper": round(info.get("hist", 0), 3) if info else 0,
+            "mad128_to_keeper": round(info["mad"], 2) if info and info.get("mad") is not None else "",
+            "diff25_to_keeper": round(info["diff"], 3) if info and info.get("diff") is not None else "",
+            "keeper_path": keeper_path,
+            "cluster_size": cluster_size,
+            "name_core": cores[idx],
+        }
+
+    cluster_records = []
+    plan_rows = []
+    n_extras = 0
+    for ci, members in enumerate(subclusters, 1):
+        ms = sorted(members, key=lambda i: _keeper_key(items[i]), reverse=True)
+        keeper_idx = ms[0]
+        keeper_path = items[keeper_idx]["row"].get("path") or ""
+        cluster_records.append(_rec(ci, keeper_idx, "keeper", "",
+                                    {"pd": 0, "dd": 0, "hist": 0,
+                                     "mad": 0, "diff": 0}, len(ms)))
+        for idx in ms[1:]:
+            key = (min(keeper_idx, idx), max(keeper_idx, idx))
+            info = pair_info.get(key)
+            if info is None:
+                pd, dd, _ad, hist_l1 = _metrics(keeper_idx, idx)
+                info = {"pd": pd, "dd": dd, "hist": hist_l1,
+                        "mad": None, "diff": None, "core_eq": _core_eq(keeper_idx, idx)}
+                if pd <= 10:
+                    mad, diff = _pixel_diff(_get_gray(keeper_idx), _get_gray(idx))
+                    info["mad"], info["diff"] = mad, diff
+            # Only members DIRECTLY verified against the keeper are
+            # trash candidates. Members chained in via a third file
+            # (A~B, B~C but A not directly verified vs C) stay as
+            # group members — transitivity is not trusted for deletes.
+            direct_ok = bool(info.get("ok"))
+            cluster_records.append(_rec(
+                ci, idx, "extra_identical" if direct_ok else "group_member",
+                keeper_path, info, len(ms)))
+            if not direct_ok:
+                continue
+            it = items[idx]
+            r = it["row"]
+            plan_rows.append({
+                "action": "trash_file",
+                "account_id": r.get("account_id") or "arnocodev",
+                "file_id": r.get("id") or "", "current_path": r.get("path") or "",
+                "current_name": r.get("name") or "",
+                "current_parent_path": it["parent"],
+                "desired_name": r.get("name") or "",
+                "desired_parent_path": it["parent"],
+                "keeper_path": keeper_path,
+                "reason": (f"visual identical (pass2 phash={info['pd']} "
+                           f"dhash={info['dd']} hist={info['hist']:.2f} "
+                           f"mad128={info['mad']} diff25={info['diff']} "
+                           f"name_core={cores[idx]!r} "
+                           f"core_eq={info['core_eq']}): {keeper_path}"),
+                "owner_email": r.get("owner_email") or "",
+            })
+            n_extras += 1
+
+    os.makedirs(os.path.dirname(out_prefix) or ".", exist_ok=True)
+    clusters_csv = out_prefix + "_clusters.csv"
+    with open(clusters_csv, "w", newline="", encoding="utf-8") as f:
+        fields = list(cluster_records[0].keys()) if cluster_records else ["cluster"]
+        w = csv.DictWriter(f, fieldnames=fields)
+        w.writeheader(); w.writerows(cluster_records)
+    plan_csv = out_prefix + "_plan.csv"
+    with open(plan_csv, "w", newline="", encoding="utf-8") as f:
+        w = csv.DictWriter(f, fieldnames=FIELDS, extrasaction="ignore")
+        w.writeheader(); w.writerows(plan_rows)
+
+    when = datetime.now().date().isoformat()
+    md_path = f"{out_prefix}_{when}.md"
+    lines = [
+        f"# Visual identical pass 2 — scope `{scope}`",
+        "",
+        f"- Scanned: {n} image/video files (thumbnail failures: {failures})",
+        f"- Candidate pairs: {len(candidates)} ({n_core_pairs} same name-core)",
+        f"- Identical subclusters: {len(subclusters)} covering "
+        f"{sum(len(c) for c in subclusters)} files",
+        f"- Identical extras (trash/quarantine candidates): {n_extras}",
+        "- No group moves in this pass — similar-but-distinct files stay put.",
+        f"- Plan CSV: `{plan_csv}` · Clusters CSV: `{clusters_csv}`",
+        "",
+        "## Identical subclusters (keeper = largest/best quality)",
+    ]
+    by_cluster = defaultdict(list)
+    for rec in cluster_records:
+        by_cluster[rec["cluster"]].append(rec)
+    shown = 0
+    for ci, recs in sorted(by_cluster.items()):
+        shown += 1
+        if shown > 400:
+            lines.append(f"- … ({len(by_cluster) - 400} more subclusters in CSV)")
+            break
+        lines.append(f"### Subcluster {ci} ({len(recs)} files, core `{recs[0]['name_core']}`)")
+        for r in recs:
+            lines.append(f"- [{r['role']}] `{r['path']}` "
+                         f"({r['width']}x{r['height']}, {r['size_int']} B, "
+                         f"phash→keeper {r['phash_to_keeper']}, "
+                         f"mad {r['mad128_to_keeper']}, diff {r['diff25_to_keeper']})")
+    with open(md_path, "w", encoding="utf-8") as f:
+        f.write("\n".join(lines) + "\n")
+    print(f"subclusters={len(subclusters)} extras={n_extras} plan_rows={len(plan_rows)}")
+    print(f"wrote {clusters_csv}\n      {plan_csv}\n      {md_path}")
+    return {"items": n, "failures": failures, "subclusters": len(subclusters),
+            "identical_extras": n_extras, "plan": plan_csv, "md": md_path}
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(description="Visual duplicate scan (read-only)")
-    ap.add_argument("cmd", choices=["scan"])
+    ap.add_argument("cmd", choices=["scan", "identical2"])
     ap.add_argument("--inventory", required=True)
     ap.add_argument("--scope", default="pilot",
                     help="pilot | share | <Share/... prefix>")
@@ -644,8 +945,12 @@ def main(argv=None):
     args = ap.parse_args(argv)
     with open(args.inventory, encoding="utf-8") as f:
         rows = list(csv.DictReader(f))
-    scan(rows, args.scope, args.out_prefix, workers=args.workers,
-         cache_dir=args.cache_dir)
+    if args.cmd == "identical2":
+        scan_identical2(rows, args.scope, args.out_prefix,
+                        workers=args.workers, cache_dir=args.cache_dir)
+    else:
+        scan(rows, args.scope, args.out_prefix, workers=args.workers,
+             cache_dir=args.cache_dir)
     return 0
 
 

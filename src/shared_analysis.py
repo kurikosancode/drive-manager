@@ -474,9 +474,17 @@ def execute_simplify_plan(rows, service_factory, workers=4, account_resolver=Non
     quarantine_pid = None
     if any(r["action"] in ("trash_file", "trash_folder") for r in rows):
         try:
-            _q_svc = main_svc(rows[0]["account_id"])
-            quarantine_pid = _ensure_path(_q_svc, "Share/_Duplicates_ToReview",
-                                          folder_cache)
+            # Prefer the seeded inventory id directly: walking
+            # _ensure_path seg-by-seg can resolve "Share" to a
+            # same-named folder in My Drive and create the quarantine
+            # folder in the wrong root (happened Dec 2026: two
+            # _Duplicates_ToReview folders ended up at Drive root).
+            if "Share/_Duplicates_ToReview" in folder_cache:
+                quarantine_pid = folder_cache["Share/_Duplicates_ToReview"]
+            else:
+                _q_svc = main_svc(rows[0]["account_id"])
+                quarantine_pid = _ensure_path(
+                    _q_svc, "Share/_Duplicates_ToReview", folder_cache)
         except Exception as exc:
             print(f"  quarantine folder unavailable: {str(exc)[:200]}",
                   flush=True)
@@ -932,13 +940,25 @@ def _execute_mode(args):
     _inv = getattr(args, "inventory", None)
     if _inv and os.path.exists(_inv):
         try:
+            _ambiguous = set()
             with open(_inv, newline="", encoding="utf-8") as f:
                 for _r in csv.DictReader(f):
                     if (_r.get("mimeType") or "") == FOLDER_MIME \
                             and _r.get("id") and _r.get("path"):
-                        known_folders[str(_r["path"]).lstrip("/")] = _r["id"]
-            print(f"Seeded {len(known_folders)} known folders from {_inv}",
-                  flush=True)
+                        _p = str(_r["path"]).lstrip("/")
+                        # Same path string for two distinct folders
+                        # (e.g. My Drive vs shared view) — seeding
+                        # either id by path would be a coin flip, so
+                        # drop ambiguous paths from the seed entirely.
+                        if _p in known_folders and known_folders[_p] != _r["id"]:
+                            _ambiguous.add(_p)
+                        else:
+                            known_folders[_p] = _r["id"]
+            for _p in _ambiguous:
+                known_folders.pop(_p, None)
+            print(f"Seeded {len(known_folders)} known folders from {_inv}"
+                  + (f" ({len(_ambiguous)} ambiguous paths dropped)"
+                     if _ambiguous else ""), flush=True)
         except Exception as exc:  # noqa: BLE001 - seeding is an optimisation
             print(f"  folder seeding failed ({str(exc)[:120]}); continuing unseeded",
                   flush=True)
