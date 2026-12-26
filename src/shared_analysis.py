@@ -443,13 +443,25 @@ def write_report_md(actions, summary, account, root, log_path=""):
     return "\n".join(lines) + "\n"
 
 
-def execute_simplify_plan(rows, service_factory, workers=4, account_resolver=None):
-    """Apply plan rows (rename/move/trash) in parallel with capability checks."""
+def execute_simplify_plan(rows, service_factory, workers=4, account_resolver=None,
+                          known_folders=None):
+    """Apply plan rows (rename/move/trash) in parallel with capability checks.
+
+    known_folders: optional {path: folder_id} from a fresh inventory.
+    Seeding the resolution cache with it turns per-destination folder
+    resolution into (at most) one find-or-create query for the leaf
+    segment instead of a multi-segment anywhere lookup per folder —
+    essential for plans with hundreds of new subfolders.
+    """
     from .apply import _execute_with_retry
     from .ringo_bridge import _ensure_path, _find_path_ids_anywhere
 
     main_svcs = {}
     folder_cache = {}
+    for _p, _fid in (known_folders or {}).items():
+        _segs = [s.strip() for s in str(_p or "").split("/") if s.strip()]
+        if _segs and _fid:
+            folder_cache["/".join(_segs)] = _fid
 
     def main_svc(account):
         if account not in main_svcs:
@@ -478,6 +490,11 @@ def execute_simplify_plan(rows, service_factory, workers=4, account_resolver=Non
     # abort the whole run: unresolved folders become per-job errors.
     desired_pid = {}
     for r in rows:
+        # Trash jobs never use the resolved destination (they trash, or
+        # quarantine-move to the folder resolved above): resolving every
+        # trash row's current parent wastes hundreds of Drive queries.
+        if r["action"] in ("trash_file", "trash_folder"):
+            continue
         key = (r["account_id"], r["desired_parent_path"])
         if key in desired_pid:
             continue
@@ -908,8 +925,28 @@ def _execute_mode(args):
     def _resolver(owner_email, default):
         return _email_to_account.get(owner_email or "", default)
 
+    # Seed folder resolution from a fresh inventory when supplied:
+    # existing parents resolve with zero Drive queries, new leaf
+    # folders cost one find-or-create query each.
+    known_folders = {}
+    _inv = getattr(args, "inventory", None)
+    if _inv and os.path.exists(_inv):
+        try:
+            with open(_inv, newline="", encoding="utf-8") as f:
+                for _r in csv.DictReader(f):
+                    if (_r.get("mimeType") or "") == FOLDER_MIME \
+                            and _r.get("id") and _r.get("path"):
+                        known_folders[str(_r["path"]).lstrip("/")] = _r["id"]
+            print(f"Seeded {len(known_folders)} known folders from {_inv}",
+                  flush=True)
+        except Exception as exc:  # noqa: BLE001 - seeding is an optimisation
+            print(f"  folder seeding failed ({str(exc)[:120]}); continuing unseeded",
+                  flush=True)
+            known_folders = {}
+
     renamed, errors, entries = execute_simplify_plan(
-        rows, factory, workers=args.workers, account_resolver=_resolver)
+        rows, factory, workers=args.workers, account_resolver=_resolver,
+        known_folders=known_folders)
     os.makedirs(args.log_dir, exist_ok=True)
     log_path = os.path.join(
         args.log_dir, f"drive_simplify_{datetime.now().strftime('%Y%m%d_%H%M%S')}.jsonl")
@@ -975,6 +1012,8 @@ def main(argv=None):
     u.add_argument("--output-dir", default="reports")
     e = sub.add_parser("execute", help="Execute a simplify plan")
     e.add_argument("--plan", required=True)
+    e.add_argument("--inventory",
+                   help="Fresh inventory CSV to seed folder resolution (path->id cache)")
     e.add_argument("--config", default="config.yaml")
     e.add_argument("--log-dir", default="logs")
     e.add_argument("--workers", type=int, default=4)

@@ -27,7 +27,9 @@ from .folders import compute_folder_stats, find_merge_candidates, group_candidat
 
 _FIELDS = (
     "nextPageToken, files(id,name,mimeType,size,md5Checksum,createdTime,"
-    "modifiedTime,parents,shared,driveId,owners(emailAddress,displayName))"
+    "modifiedTime,parents,shared,driveId,thumbnailLink,"
+    "imageMediaMetadata(width,height),videoMediaMetadata(width,height,durationMillis),"
+    "owners(emailAddress,displayName))"
 )
 
 
@@ -180,6 +182,14 @@ def analyze(files, categories, current_user_email=None, quota=None, account_id=N
         category_by_id[f.get("id")] = cat
         path = paths.get(f.get("id"), f.get("name") or "")
         row = dict(f)
+        # Flatten thumbnail/media metadata for CSV consumers (visual
+        # duplicate scans need thumbnailLink + dimensions per file).
+        _img = f.get("imageMediaMetadata") or {}
+        _vid = f.get("videoMediaMetadata") or {}
+        row["thumbnailLink"] = f.get("thumbnailLink") or ""
+        row["width"] = _img.get("width") or _vid.get("width") or ""
+        row["height"] = _img.get("height") or _vid.get("height") or ""
+        row["durationMillis"] = _vid.get("durationMillis") or ""
         row["size_int"] = _size(f)
         row["category"] = cat
         row["path"] = path
@@ -373,7 +383,8 @@ def write_reports(analysis, output_dir, when=None):
         inv_csv,
         ["id", "name", "path", "top_level", "category", "mimeType", "size_int",
          "md5Checksum", "createdTime", "modifiedTime", "is_root_loose", "shared", "parents",
-         "owner_email", "is_owned", "account_id"],
+         "owner_email", "is_owned", "account_id", "thumbnailLink", "width", "height",
+         "durationMillis"],
         analysis["enriched_files"],
     )
 
